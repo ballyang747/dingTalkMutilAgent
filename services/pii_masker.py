@@ -117,3 +117,14 @@ class PIIMasker:
             if not PIIMasker._overlaps(result, ent):
                 result.append(ent)
         return result
+
+
+import functools
+
+
+@functools.lru_cache(maxsize=8)
+def get_pii_masker(model_path: str | None = None, use_gliner: bool = True) -> "PIIMasker":
+    from config import get_settings
+    s = get_settings()
+    path = model_path or s.pii_model_path
+    return PIIMasker(use_gliner=use_gliner, gliner_model_path=path)
