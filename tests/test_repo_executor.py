@@ -46,8 +46,31 @@ def test_write_then_query_todo(tmp_path):
 def test_repo_methods_absorb_extra_ctx(tmp_path):
     from agents.executor.repo import RepoExecutor
     ex = RepoExecutor(vault_path=str(tmp_path), oss=None)
-    # extra keys like 'step', 'results', 'action' must not cause TypeError
-    ex.write_note(content="x", date="2026-06-23", time="10:00", user_id="u1",
-                  step=object(), results={}, action="WRITE_NOTE")
-    out = ex.read_note(date="2026-06-23", user_id="u1", step=object(), results={})
-    assert "x" in out
+    extra = dict(step=object(), results={}, action="X", session_id="s", user_input="hi")
+    # each call must not raise TypeError from extra kwargs
+    ex.write_note(content="x", date="2026-06-23", time="10:00", user_id="u1", **extra)
+    ex.write_todo(content="t", date="2026-06-23", user_id="u1", **extra)
+    assert "x" in ex.read_note(date="2026-06-23", user_id="u1", **extra)
+    assert isinstance(ex.query_todo(user_id="u1", **extra), str)
+    assert isinstance(ex.delete_todo(content="nope", date="2026-06-23", user_id="u1", **extra), str)
+    assert isinstance(ex.update_todo(content="nope", date="2026-06-23", user_id="u1", **extra), str)
+    assert isinstance(ex.delete_note(content="nope", date="2026-06-23", user_id="u1", **extra), str)
+
+
+def test_delete_todo_only_removes_from_todos_section(tmp_path):
+    from agents.executor.repo import RepoExecutor
+    ex = RepoExecutor(vault_path=str(tmp_path), oss=None)
+    ex.write_note(content="买牛奶", date="2026-06-23", time="10:00", user_id="u1")
+    ex.write_todo(content="买牛奶", date="2026-06-23", user_id="u1")
+    ex.delete_todo(content="买牛奶", date="2026-06-23", user_id="u1")
+    text = (tmp_path / "日程" / "2026-06.md").read_text(encoding="utf-8")
+    # the schedule note must survive; only the TODO line removed
+    assert "10:00 买牛奶" in text
+    assert "[2026-06-23] 买牛奶" not in text
+
+
+def test_delete_todo_no_match_returns_message(tmp_path):
+    from agents.executor.repo import RepoExecutor
+    ex = RepoExecutor(vault_path=str(tmp_path), oss=None)
+    ex.write_todo(content="real", date="2026-06-23", user_id="u1")
+    assert ex.delete_todo(content="nope", date="2026-06-23", user_id="u1") == "未找到匹配条目"

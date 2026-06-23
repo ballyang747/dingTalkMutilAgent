@@ -128,8 +128,28 @@ class RepoExecutor:
         if not f.exists():
             return "未找到匹配条目"
         lines = f.read_text(encoding="utf-8").splitlines()
-        kept = [ln for ln in lines if content not in ln]
-        if len(kept) == len(lines):
+        kept = []
+        in_section = marker is None  # no marker => whole file is the section
+        removed = False
+        for ln in lines:
+            if marker is not None and ln.strip() == marker:
+                in_section = True
+                kept.append(ln)
+                continue
+            if marker is not None and ln.startswith("## ") and ln.strip() != marker:
+                in_section = False
+                kept.append(ln)
+                continue
+            if in_section and ln.startswith("- ") and content in ln:
+                removed = True
+                continue
+            kept.append(ln)
+        if not removed:
             return "未找到匹配条目"
         f.write_text("\n".join(kept) + "\n", encoding="utf-8")
+        if self.oss and self.oss.available:
+            try:
+                self.oss.put_object(f"schedule/{f.name}", f.read_bytes())
+            except Exception:
+                pass
         return "已删除"
