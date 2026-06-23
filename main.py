@@ -1,5 +1,6 @@
 import asyncio
 import logging
+from contextlib import asynccontextmanager
 from functools import lru_cache
 
 from fastapi import FastAPI
@@ -47,13 +48,14 @@ def build_components():
     return graph, run_graph
 
 
-app = FastAPI()
-
-
-@app.on_event("startup")
-async def _startup():
+@asynccontextmanager
+async def lifespan(app: FastAPI):
     build_components()  # warm the cache; sync, no await
     asyncio.create_task(_start_dingtalk())
+    yield
+
+
+app = FastAPI(lifespan=lifespan)
 
 
 async def _start_dingtalk():
@@ -91,7 +93,7 @@ async def _start_dingtalk():
                 logger.exception("run_graph failed for dingtalk message: %s", e)
                 reply_text = "处理失败，请稍后重试"
             try:
-                client.reply(incoming, reply_text)
+                await asyncio.to_thread(client.reply, incoming, reply_text)
             except Exception as e:
                 logger.error("dingtalk reply failed: %s", e)
 

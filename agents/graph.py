@@ -100,7 +100,17 @@ def build_graph(dispatcher, planner, router, security, pii, store):
         if isinstance(res, dict) and "_confirm" in res:
             return {"response": res["_confirm"]}
         if isinstance(res, dict) and res:
-            text = "\n".join(str(v) for v in res.values())
+            # Flatten list-valued entries (planner dual-indexes by tool) and
+            # dedupe by string value so the same result isn't echoed twice.
+            parts, seen = [], set()
+            for v in res.values():
+                items = v if isinstance(v, list) else [v]
+                for x in items:
+                    s = str(x)
+                    if s not in seen:
+                        seen.add(s)
+                        parts.append(s)
+            text = "\n".join(parts)
         else:
             text = str(res)
         return {"response": text or "（无内容）"}

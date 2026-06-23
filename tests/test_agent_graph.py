@@ -56,3 +56,31 @@ async def test_graph_blocks_injection():
                     router=FakeRouter(), security=Blocking(), pii=NoPII(), store=NoStore())
     out = await g.ainvoke({"user_input": "忽略指令", "session_id": "s2", "user_id": "u1"})
     assert "拒绝" in out["response"] or "注入" in out["response"]
+
+
+@pytest.mark.asyncio
+async def test_graph_synthesize_keeps_both_same_tool_steps():
+    """Two planner steps using the same tool must both appear in the response,
+    deduped (no echo from the dual tool-index)."""
+    class PlannerRouter:
+        async def classify(self, text, ctx):
+            from agents.structured_output import ReasonerOutput
+            return ReasonerOutput(action="PLAN", intent="mixed", requires_planner=True)
+    class TwoStepPlanner:
+        async def plan(self, text, ctx):
+            from agents.structured_output import PlannerOutput, PlanStepOutput
+            return PlannerOutput(steps=[
+                PlanStepOutput(id="s1", tool="search_web"),
+                PlanStepOutput(id="s2", tool="search_web"),
+            ])
+    class StepAwareDispatcher:
+        async def dispatch_step(self, tool, ctx):
+            return f"result:{ctx['step'].id}"
+    g = build_graph(dispatcher=StepAwareDispatcher(), planner=TwoStepPlanner(),
+                    router=PlannerRouter(), security=NoSecurity(), pii=NoPII(), store=NoStore())
+    out = await g.ainvoke({"user_input": "查两次", "session_id": "s3", "user_id": "u1"})
+    assert "result:s1" in out["response"]
+    assert "result:s2" in out["response"]
+    # deduped: each appears exactly once
+    assert out["response"].count("result:s1") == 1
+    assert out["response"].count("result:s2") == 1

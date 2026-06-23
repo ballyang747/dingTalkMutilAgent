@@ -57,7 +57,9 @@ async def execute_plan(plan: PlannerOutput, context: dict, dispatcher) -> dict:
             logger.warning("step %s failed: %s", step.id, e)
             res = f"[步骤失败: {e}]"
         results[step.id] = res
-        results[step.tool] = res
+        # Dual index by tool name (spec feature). Use a list so two steps
+        # sharing a tool don't silently overwrite each other's result.
+        results.setdefault(step.tool, []).append(res)
         return res
 
     while len(done) < len(steps):

@@ -11,6 +11,15 @@ from datetime import datetime, timezone
 logger = logging.getLogger(__name__)
 
 
+def _escape_filter_value(value: str) -> str:
+    """Escape backslash and double-quote for a Milvus filter string literal.
+
+    session_id originates from the DingTalk conversation id (external input),
+    so it must not be able to break out of the quoted filter expression.
+    """
+    return str(value).replace("\\", "\\\\").replace('"', '\\"')
+
+
 class MilvusStore:
     def __init__(self, collection: str, dim: int = 1536, client=None, embedding=None):
         self.collection = collection
@@ -66,7 +75,8 @@ class MilvusStore:
     async def search(self, session_id, query, top_k=5):
         emb = await self._embedding.embed(query)
         c = self._get_client()
-        results = c.search(self.collection, emb, filter=f'session_id == "{session_id}"',
+        safe_sid = _escape_filter_value(session_id)
+        results = c.search(self.collection, emb, filter=f'session_id == "{safe_sid}"',
                            limit=top_k, output_fields=["content", "role"])
         out = []
         for r in results:
