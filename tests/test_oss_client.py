@@ -1,4 +1,14 @@
+import io
+from collections import namedtuple
+
 from services.oss_client import OSSClient
+
+_Obj = namedtuple("_Obj", ["key"])
+
+
+class _ListResult:
+    def __init__(self, keys):
+        self.object_list = [_Obj(key=k) for k in keys]
 
 
 class FakeBucket:
@@ -9,7 +19,8 @@ class FakeBucket:
         self.store[key] = data
 
     def get_object(self, key):
-        return self.store.get(key)
+        data = self.store.get(key)
+        return None if data is None else io.BytesIO(data)
 
     def object_exists(self, key):
         return key in self.store
@@ -18,7 +29,7 @@ class FakeBucket:
         self.store.pop(key, None)
 
     def list_objects(self, prefix=""):
-        return [k for k in self.store if k.startswith(prefix)]
+        return _ListResult([k for k in self.store if k.startswith(prefix)])
 
 
 def make():

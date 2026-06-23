@@ -26,14 +26,8 @@ class OSSClient:
         self._bucket.put_object(key, data)
 
     def get_object(self, key: str) -> bytes | None:
-        if not self.exists(key):
-            return None
         obj = self._bucket.get_object(key)
-        # Real oss2 returns a streaming GetObjectResult with .read();
-        # injected test doubles may return bytes directly.
-        if hasattr(obj, "read"):
-            return obj.read()
-        return obj
+        return None if obj is None else obj.read()
 
     def exists(self, key: str) -> bool:
         return self._bucket.object_exists(key)
@@ -43,8 +37,4 @@ class OSSClient:
 
     def list_objects(self, prefix: str = "") -> list[str]:
         result = self._bucket.list_objects(prefix=prefix)
-        # Real oss2 returns a ListObjectsResult with .object_list (each .key);
-        # injected test doubles may return a plain list of key strings.
-        if hasattr(result, "object_list"):
-            return [o.key for o in result.object_list]
-        return list(result)
+        return [o.key for o in result.object_list]
