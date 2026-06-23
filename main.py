@@ -51,7 +51,7 @@ app = FastAPI()
 
 @app.on_event("startup")
 async def _startup():
-    await build_components()
+    build_components()  # warm the cache; sync, no await
 
 
 async def chat_callback(conversation_id: str, user_id: str, text: str) -> str:
