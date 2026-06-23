@@ -41,3 +41,13 @@ def test_write_then_query_todo(tmp_path):
     ex.write_todo(content="买牛奶", date="2026-06-23", user_id="u1")
     out = ex.query_todo(user_id="u1")
     assert "买牛奶" in out
+
+
+def test_repo_methods_absorb_extra_ctx(tmp_path):
+    from agents.executor.repo import RepoExecutor
+    ex = RepoExecutor(vault_path=str(tmp_path), oss=None)
+    # extra keys like 'step', 'results', 'action' must not cause TypeError
+    ex.write_note(content="x", date="2026-06-23", time="10:00", user_id="u1",
+                  step=object(), results={}, action="WRITE_NOTE")
+    out = ex.read_note(date="2026-06-23", user_id="u1", step=object(), results={})
+    assert "x" in out

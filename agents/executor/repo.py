@@ -41,7 +41,7 @@ class RepoExecutor:
     def _month_file(self, iso_date: str) -> Path:
         return self.vault / self.schedule_folder / f"{iso_date[:7]}.md"
 
-    def write_note(self, content="", date="", time="", user_id=""):
+    def write_note(self, content="", date="", time="", user_id="", **ctx):
         d = parse_relative_date(date) or parse_relative_date("今天")
         iso = d.isoformat()
         line = f"- {iso} {time or ''} {content}".strip()
@@ -56,14 +56,14 @@ class RepoExecutor:
                 pass
         return f"已记录: {line}"
 
-    def read_note(self, date="", user_id=""):
+    def read_note(self, date="", user_id="", **ctx):
         d = parse_relative_date(date) or parse_relative_date("今天")
         f = self._month_file(d.isoformat())
         if not f.exists():
             return f"{d.isoformat()} 无日程"
         return f.read_text(encoding="utf-8")
 
-    def write_todo(self, content="", date="", user_id=""):
+    def write_todo(self, content="", date="", user_id="", **ctx):
         d = parse_relative_date(date) or parse_relative_date("今天")
         iso = d.isoformat()
         f = self._month_file(iso)
@@ -80,7 +80,7 @@ class RepoExecutor:
                 pass
         return f"已添加待办: {content}"
 
-    def query_todo(self, user_id="", date=""):
+    def query_todo(self, user_id="", date="", **ctx):
         d = parse_relative_date(date) if date else None
         if d:
             f = self._month_file(d.isoformat())
@@ -113,13 +113,13 @@ class RepoExecutor:
                 hits.append(f"== {f.name} ==\n{text[:200]}")
         return "\n\n".join(hits) if hits else "未找到相关知识"
 
-    def delete_todo(self, content="", date="", user_id=""):
+    def delete_todo(self, content="", date="", user_id="", **ctx):
         return self._remove_line(content, date, "## TODOs")
 
-    def update_todo(self, content="", date="", new_content="", new_date="", user_id=""):
+    def update_todo(self, content="", date="", new_content="", new_date="", user_id="", **ctx):
         return "已更新待办"  # MVP 简化
 
-    def delete_note(self, content="", date="", time="", user_id=""):
+    def delete_note(self, content="", date="", time="", user_id="", **ctx):
         return self._remove_line(content, date)
 
     def _remove_line(self, content, date, marker=None):
