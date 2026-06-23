@@ -1,0 +1,64 @@
+import logging
+from functools import lru_cache
+
+from fastapi import FastAPI
+
+logging.basicConfig(level=logging.INFO)
+logger = logging.getLogger(__name__)
+
+
+@lru_cache
+def build_components():
+    from config import get_settings
+    from services.security import SecurityFilter
+    from services.pii_masker import get_pii_masker
+    from services.oss_client import OSSClient
+    from agents.memory.embedding import EmbeddingService
+    from agents.memory.milvus_store import MilvusStore
+    from agents.llm import get_llm, get_llm_with_search
+    from agents.router import Router
+    from agents.dispatcher import Dispatcher
+    from agents.planner import PlannerAgent
+    from agents.executor.search import SearchExecutor
+    from agents.executor.repo import RepoExecutor
+    from agents.executor.memory import MemoryExecutor
+    from agents.executor.domain import DomainExecutor
+    from agents.graph import build_graph, run_graph
+
+    s = get_settings()
+    security = SecurityFilter(max_length=s.max_message_length, block_injection=s.block_injection_patterns)
+    pii = get_pii_masker()
+    oss = OSSClient.from_settings(s)
+    embedding = EmbeddingService(s.embedding_api_key, s.embedding_api_base, s.embedding_model, s.embedding_dim)
+    store = MilvusStore(s.milvus_collection_conversations, s.embedding_dim, embedding=embedding)
+    store.ensure_collection()
+    router = Router(get_llm())
+    planner = PlannerAgent(get_llm())
+    executors = {
+        "search": SearchExecutor(get_llm_with_search()),
+        "repo": RepoExecutor(s.obsidian_vault_path, oss=oss, schedule_folder=s.obsidian_schedule_folder),
+        "memory": MemoryExecutor(store),
+        "domain": DomainExecutor(get_llm()),
+    }
+    dispatcher = Dispatcher(executors)
+    graph = build_graph(dispatcher=dispatcher, planner=planner, router=router,
+                        security=security, pii=pii, store=store)
+    return graph, run_graph
+
+
+app = FastAPI()
+
+
+@app.on_event("startup")
+async def _startup():
+    await build_components()
+
+
+async def chat_callback(conversation_id: str, user_id: str, text: str) -> str:
+    graph, run = build_components()
+    return await run(graph, conversation_id, user_id, text)
+
+
+@app.get("/health")
+async def health():
+    return {"status": "ok"}
