@@ -1,0 +1,43 @@
+from datetime import date, timedelta
+from agents.executor.repo import parse_relative_date, RepoExecutor
+
+
+def test_relative_today(today=None):
+    # 用 monkeypatch 的固定日期见下
+    assert parse_relative_date("明天", base=date(2026, 6, 23)) == date(2026, 6, 24)
+
+
+def test_relative_after_tomorrow():
+    assert parse_relative_date("后天", base=date(2026, 6, 23)) == date(2026, 6, 25)
+
+
+def test_relative_monday():
+    # 2026-06-23 是周二；下周一 = 2026-06-29
+    assert parse_relative_date("周一", base=date(2026, 6, 23)) == date(2026, 6, 29)
+
+
+def test_iso_date():
+    assert parse_relative_date("2026-07-01") == date(2026, 7, 1)
+
+
+def test_invalid_returns_none():
+    assert parse_relative_date("乱七八糟") is None
+
+
+def test_write_note_creates_file(tmp_path):
+    ex = RepoExecutor(vault_path=str(tmp_path), oss=None)
+    ex.write_note(content="开会", date="2026-06-23", time="10:00", user_id="u1")
+    text = (tmp_path / "日程" / "2026-06.md").read_text(encoding="utf-8")
+    assert "- 2026-06-23 10:00 开会" in text
+
+
+def test_query_todo_empty(tmp_path):
+    ex = RepoExecutor(vault_path=str(tmp_path), oss=None)
+    assert "为空" in ex.query_todo(user_id="u1") or "无" in ex.query_todo(user_id="u1")
+
+
+def test_write_then_query_todo(tmp_path):
+    ex = RepoExecutor(vault_path=str(tmp_path), oss=None)
+    ex.write_todo(content="买牛奶", date="2026-06-23", user_id="u1")
+    out = ex.query_todo(user_id="u1")
+    assert "买牛奶" in out
