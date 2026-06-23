@@ -117,7 +117,42 @@ class RepoExecutor:
         return self._remove_line(content, date, "## TODOs")
 
     def update_todo(self, content="", date="", new_content="", new_date="", user_id="", **ctx):
-        return "已更新待办"  # MVP 简化
+        d = parse_relative_date(date) if date else parse_relative_date("今天")
+        f = self._month_file(d.isoformat())
+        if not f.exists():
+            return "未找到匹配条目"
+        lines = f.read_text(encoding="utf-8").splitlines()
+        out = []
+        in_section = False
+        updated = False
+        new_iso = d.isoformat()
+        if new_date:
+            nd = parse_relative_date(new_date) or d
+            new_iso = nd.isoformat()
+        target_content = new_content if new_content else content
+        for ln in lines:
+            if ln.strip() == "## TODOs":
+                in_section = True
+                out.append(ln)
+                continue
+            if ln.startswith("## ") and ln.strip() != "## TODOs":
+                in_section = False
+                out.append(ln)
+                continue
+            if in_section and ln.startswith("- [") and content in ln:
+                out.append(f"- [{new_iso}] {target_content}")
+                updated = True
+                continue
+            out.append(ln)
+        if not updated:
+            return "未找到匹配条目"
+        f.write_text("\n".join(out) + "\n", encoding="utf-8")
+        if self.oss and self.oss.available:
+            try:
+                self.oss.put_object(f"schedule/{f.name}", f.read_bytes())
+            except Exception:
+                pass
+        return f"已更新待办: [{new_iso}] {target_content}"
 
     def delete_note(self, content="", date="", time="", user_id="", **ctx):
         return self._remove_line(content, date)

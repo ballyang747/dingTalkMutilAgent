@@ -74,3 +74,20 @@ def test_delete_todo_no_match_returns_message(tmp_path):
     ex = RepoExecutor(vault_path=str(tmp_path), oss=None)
     ex.write_todo(content="real", date="2026-06-23", user_id="u1")
     assert ex.delete_todo(content="nope", date="2026-06-23", user_id="u1") == "未找到匹配条目"
+
+
+def test_update_todo_changes_content(tmp_path):
+    from agents.executor.repo import RepoExecutor
+    ex = RepoExecutor(vault_path=str(tmp_path), oss=None)
+    ex.write_todo(content="买牛奶", date="2026-06-23", user_id="u1")
+    ex.update_todo(content="买牛奶", date="2026-06-23", new_content="买酸奶", user_id="u1")
+    out = ex.query_todo(user_id="u1")
+    assert "买酸奶" in out
+    assert "[2026-06-23] 买牛奶" not in out
+
+
+def test_update_todo_no_match(tmp_path):
+    from agents.executor.repo import RepoExecutor
+    ex = RepoExecutor(vault_path=str(tmp_path), oss=None)
+    ex.write_todo(content="real", date="2026-06-23", user_id="u1")
+    assert ex.update_todo(content="nope", date="2026-06-23", user_id="u1") == "未找到匹配条目"
