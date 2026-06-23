@@ -1,0 +1,175 @@
+import logging
+from typing import TypedDict
+
+from langgraph.graph import StateGraph, END
+
+logger = logging.getLogger(__name__)
+
+
+class PlanState(TypedDict, total=False):
+    user_input: str
+    session_id: str
+    user_id: str
+    masked_input: str
+    context: dict
+    action: str
+    results: dict
+    response: str
+
+
+def build_graph(dispatcher, planner, router, security, pii, store):
+    g = StateGraph(PlanState)
+
+    async def security_filter(state):
+        r = security.check(state.get("user_input", ""))
+        if not r.passed:
+            return {"response": f"消息被拒绝: {r.reason}"}
+        return {"user_input": r.cleaned}
+
+    async def pii_mask_input(state):
+        if "response" in state and state.get("response"):
+            return {}
+        m = pii.mask(state.get("user_input", ""))
+        return {"masked_input": m.masked_text}
+
+    async def store_user_msg(state):
+        if state.get("masked_input"):
+            try:
+                await store.add_message(state["session_id"], state.get("user_id", ""), "user", state["masked_input"])
+            except Exception as e:
+                logger.warning("store user msg failed: %s", e)
+        return {}
+
+    async def build_context(state):
+        ctx = {"user_input": state.get("masked_input", state.get("user_input", "")),
+               "session_id": state.get("session_id", ""), "user_id": state.get("user_id", "")}
+        try:
+            history = await store.search(state["session_id"], ctx["user_input"])
+            ctx["history"] = "\n".join(h.get("content", "") for h in history) if history else ""
+        except Exception:
+            ctx["history"] = ""
+        return {"context": ctx}
+
+    async def reason(state):
+        if state.get("response"):
+            return {}
+        r = await router.classify(state["context"]["user_input"], state["context"])
+        return {"action": r.action, "context": {**state["context"], "action": r.action, "requires_planner": r.requires_planner}}
+
+    def route_decision(state):
+        if state.get("response"):
+            return "synthesize"
+        action = state.get("action", "ANSWER")
+        if action == "PLAN" or state["context"].get("requires_planner"):
+            return "plan"
+        return "execute"
+
+    async def execute(state):
+        if state.get("response"):
+            return {}
+        action = state.get("action", "ANSWER").lower()
+        # guardrail: FakeDispatcher-style mocks may not implement has_tool; default to True
+        has_tool = getattr(dispatcher, "has_tool", None)
+        if has_tool is None:
+            tool = action
+        else:
+            tool = action if has_tool(action) else "answer"
+        try:
+            res = await dispatcher.dispatch_step(tool, state["context"])
+        except Exception as e:
+            logger.warning("dispatch %s failed: %s", tool, e)
+            res = f"[工具调用失败: {e}]"
+        # guardrail: truncate oversized tool output
+        from config import get_settings
+        max_len = get_settings().tool_output_max_length
+        if isinstance(res, str) and len(res) > max_len:
+            res = res[:max_len] + "...[截断]"
+        return {"results": {tool: res}, "context": {**state["context"], "last_result": res}}
+
+    async def plan(state):
+        if state.get("response"):
+            return {}
+        p = await planner.plan(state["context"]["user_input"], state["context"])
+        results = await _run_plan(p, state["context"], dispatcher)
+        return {"results": results, "context": {**state["context"], "last_result": results}}
+
+    async def synthesize_response(state):
+        if state.get("response"):
+            return {}
+        res = state.get("results", {})
+        if isinstance(res, dict) and "_confirm" in res:
+            return {"response": res["_confirm"]}
+        if isinstance(res, dict) and res:
+            text = "\n".join(str(v) for v in res.values())
+        else:
+            text = str(res)
+        return {"response": text or "（无内容）"}
+
+    async def pii_mask_output(state):
+        resp = state.get("response", "")
+        m = pii.mask(resp)
+        return {"response": m.masked_text}
+
+    async def store_assistant_msg(state):
+        try:
+            await store.add_message(state["session_id"], state.get("user_id", ""), "assistant", state.get("response", ""))
+        except Exception as e:
+            logger.warning("store assistant msg failed: %s", e)
+        return {}
+
+    g.add_node("security_filter", security_filter)
+    g.add_node("pii_mask_input", pii_mask_input)
+    g.add_node("store_user_msg", store_user_msg)
+    g.add_node("build_context", build_context)
+    g.add_node("reason", reason)
+    g.add_node("execute", execute)
+    g.add_node("plan", plan)
+    g.add_node("synthesize", synthesize_response)
+    g.add_node("pii_mask_output", pii_mask_output)
+    g.add_node("store_assistant_msg", store_assistant_msg)
+
+    g.set_entry_point("security_filter")
+    g.add_edge("security_filter", "pii_mask_input")
+    g.add_edge("pii_mask_input", "store_user_msg")
+    g.add_edge("store_user_msg", "build_context")
+    g.add_edge("build_context", "reason")
+    g.add_conditional_edges("reason", route_decision, {"execute": "execute", "plan": "plan", "synthesize": "synthesize"})
+    g.add_edge("execute", "synthesize")
+    g.add_edge("plan", "synthesize")
+    g.add_edge("synthesize", "pii_mask_output")
+    g.add_edge("pii_mask_output", "store_assistant_msg")
+    g.add_edge("store_assistant_msg", END)
+
+    compiled = _maybe_with_checkpointer(g)
+    return compiled
+
+
+def _maybe_with_checkpointer(graph):
+    """Attach a SqliteSaver checkpointer when available; fall back to a plain
+    compile so unit tests invoking without a thread_id config still work."""
+    from config import get_settings
+    s = get_settings()
+    if not s.checkpointer_enabled:
+        return graph.compile()
+    try:
+        import os
+        import sqlite3
+        from langgraph.checkpoint.sqlite import SqliteSaver
+        db_path = s.checkpointer_db_path
+        os.makedirs(os.path.dirname(db_path) or ".", exist_ok=True)
+        conn = sqlite3.connect(db_path, check_same_thread=False)
+        return graph.compile(checkpointer=SqliteSaver(conn=conn))
+    except Exception as e:
+        logger.warning("checkpointer unavailable, compiling without one: %s", e)
+        return graph.compile()
+
+
+async def _run_plan(plan_obj, context, dispatcher):
+    from agents.planner import execute_plan
+    return await execute_plan(plan_obj, context, dispatcher)
+
+
+async def run_graph(graph, session_id, user_id, text):
+    config = {"configurable": {"thread_id": session_id}}
+    state = await graph.ainvoke({"user_input": text, "session_id": session_id, "user_id": user_id}, config=config)
+    return state.get("response", "")
