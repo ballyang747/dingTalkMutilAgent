@@ -1,0 +1,111 @@
+import asyncio
+import logging
+from functools import lru_cache
+
+from fastapi import FastAPI
+
+logging.basicConfig(level=logging.INFO)
+logger = logging.getLogger(__name__)
+
+
+@lru_cache
+def build_components():
+    from config import get_settings
+    from services.security import SecurityFilter
+    from services.pii_masker import get_pii_masker
+    from services.oss_client import OSSClient
+    from agents.memory.embedding import EmbeddingService
+    from agents.memory.milvus_store import MilvusStore
+    from agents.llm import get_llm, get_llm_with_search
+    from agents.router import Router
+    from agents.dispatcher import Dispatcher
+    from agents.planner import PlannerAgent
+    from agents.executor.search import SearchExecutor
+    from agents.executor.repo import RepoExecutor
+    from agents.executor.memory import MemoryExecutor
+    from agents.executor.domain import DomainExecutor
+    from agents.graph import build_graph, run_graph
+
+    s = get_settings()
+    security = SecurityFilter(max_length=s.max_message_length, block_injection=s.block_injection_patterns)
+    pii = get_pii_masker()
+    oss = OSSClient.from_settings(s)
+    embedding = EmbeddingService(s.embedding_api_key, s.embedding_api_base, s.embedding_model, s.embedding_dim)
+    store = MilvusStore(s.milvus_collection_conversations, s.embedding_dim, embedding=embedding)
+    store.ensure_collection()
+    router = Router(get_llm())
+    planner = PlannerAgent(get_llm())
+    executors = {
+        "search": SearchExecutor(get_llm_with_search()),
+        "repo": RepoExecutor(s.obsidian_vault_path, oss=oss, schedule_folder=s.obsidian_schedule_folder),
+        "memory": MemoryExecutor(store),
+        "domain": DomainExecutor(get_llm()),
+    }
+    dispatcher = Dispatcher(executors)
+    graph = build_graph(dispatcher=dispatcher, planner=planner, router=router,
+                        security=security, pii=pii, store=store)
+    return graph, run_graph
+
+
+app = FastAPI()
+
+
+@app.on_event("startup")
+async def _startup():
+    build_components()  # warm the cache; sync, no await
+    asyncio.create_task(_start_dingtalk())
+
+
+async def _start_dingtalk():
+    """Start the DingTalk stream client if credentials are configured.
+
+    Skipped when creds are empty or placeholders so the app still boots for
+    /health and tests.
+    """
+    from config import get_settings
+    s = get_settings()
+    app_key = (s.dingtalk_app_key or "").strip()
+    app_secret = (s.dingtalk_app_secret or "").strip()
+    if not app_key or app_key in ("your_app_key", "test") or not app_secret:
+        logger.info("DingTalk credentials not configured, stream not started")
+        return
+    try:
+        from dingtalk.client import DingTalkStreamClient
+
+        async def on_message(incoming):
+            # incoming is dingtalk_stream.ChatbotMessage
+            text = ""
+            try:
+                texts = incoming.get_text_list() or []
+                text = " ".join(texts).strip()
+            except Exception:
+                text = ""
+            user_id = getattr(incoming, "sender_staff_id", "") or getattr(incoming, "sender_id", "") or "unknown"
+            conversation_id = getattr(incoming, "conversation_id", "") or user_id
+            if not text:
+                return
+            try:
+                graph, run = build_components()
+                reply_text = await run(graph, conversation_id, user_id, text)
+            except Exception as e:
+                logger.exception("run_graph failed for dingtalk message: %s", e)
+                reply_text = "处理失败，请稍后重试"
+            try:
+                client.reply(incoming, reply_text)
+            except Exception as e:
+                logger.error("dingtalk reply failed: %s", e)
+
+        client = DingTalkStreamClient(app_key, app_secret, on_message)
+        await client.start()
+    except Exception as e:
+        logger.error("DingTalk stream failed to start (app continues): %s", e)
+
+
+async def chat_callback(conversation_id: str, user_id: str, text: str) -> str:
+    graph, run = build_components()
+    return await run(graph, conversation_id, user_id, text)
+
+
+@app.get("/health")
+async def health():
+    return {"status": "ok"}

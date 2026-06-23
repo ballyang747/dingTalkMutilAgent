@@ -1,0 +1,36 @@
+import pytest
+from agents.dispatcher import Dispatcher
+
+
+class FakeExec:
+    async def search_web(self, **ctx):
+        return f"search:{ctx.get('query')}"
+    async def answer(self, **ctx):
+        return "answered"
+
+
+def make():
+    execs = {"search": FakeExec(), "domain": FakeExec()}
+    return Dispatcher(executors=execs)
+
+
+def test_tool_map_has_search_web():
+    assert "search_web" in Dispatcher.TOOL_MAP
+    assert Dispatcher.TOOL_MAP["search_web"][0] == "search"
+
+
+def test_uppercase_alias():
+    d = make()
+    assert d.has_tool("SEARCH_WEB") is True
+
+
+def test_unknown_tool():
+    assert make().has_tool("nope") is False
+
+
+@pytest.mark.asyncio
+async def test_dispatch_step_merges_args():
+    d = make()
+    step = type("S", (), {"tool": "search_web", "args": {"query": "天气"}})()
+    r = await d.dispatch_step("search_web", {"user_input": "hi", "step": step})
+    assert r == "search:天气"

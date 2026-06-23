@@ -1,0 +1,69 @@
+from functools import lru_cache
+from pydantic_settings import BaseSettings, SettingsConfigDict
+
+
+class Settings(BaseSettings):
+    model_config = SettingsConfigDict(env_file=".env", extra="ignore")
+
+    # 钉钉
+    dingtalk_app_key: str = ""
+    dingtalk_app_secret: str = ""
+
+    # LLM
+    llm_api_key: str = ""
+    llm_api_base: str = "https://dashscope.aliyuncs.com/compatible-mode/v1"
+    llm_model: str = "qwen3.6-max-preview"
+    llm_enable_search: bool = True
+    llm_search_extension: bool = True
+
+    # Embedding
+    embedding_api_key: str = ""
+    embedding_api_base: str = "https://dashscope.aliyuncs.com/compatible-mode/v1"
+    embedding_model: str = "text-embedding-v2"
+    embedding_dim: int = 1536
+
+    # Milvus
+    milvus_host: str = "localhost"
+    milvus_port: int = 19530
+    milvus_user: str = "root"
+    milvus_password: str = "milvus"
+    milvus_collection_conversations: str = "conversations"
+    milvus_collection_knowledge: str = "knowledge"
+
+    # Obsidian / Vault
+    obsidian_vault_path: str = "./vault"
+    obsidian_schedule_folder: str = "日程"
+    obsidian_knowledge_folder: str = "知识库"
+
+    # PII
+    enable_pii_masking: bool = True
+    pii_model_path: str = "./models/gliner-pii-small-v1.0"
+
+    # Security
+    enable_security_filter: bool = True
+    max_message_length: int = 4000
+    block_injection_patterns: bool = True
+
+    # OSS
+    oss_endpoint: str = ""
+    oss_bucket: str = ""
+    oss_access_key_id: str = ""
+    oss_access_key_secret: str = ""
+    oss_schedule_prefix: str = "schedule/"
+
+    # Tool guardrails
+    tool_output_max_length: int = 4000
+    tool_pii_check_writes: bool = False
+
+    # Checkpointer
+    checkpointer_enabled: bool = True
+    checkpointer_db_path: str = "./data/checkpoints.sqlite"
+
+    # LangSmith
+    langsmith_api_key: str = ""
+    langsmith_project: str = "dingtalk-poc"
+
+
+@lru_cache
+def get_settings() -> Settings:
+    return Settings()
