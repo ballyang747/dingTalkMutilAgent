@@ -253,3 +253,30 @@ def test_ensure_collection_passes_explicit_schema():
     store.ensure_collection()  # must not raise
     assert client.schema_passed is not None
     assert client.loaded is True
+
+
+# --- regression: existing collection without index must get one ---
+
+class IndexTrackingClient:
+    """Collection already exists (has_collection True) but has no index —
+    mimics the half-created state user_facts landed in. ensure_collection
+    must still create the index, not skip it."""
+    def __init__(self):
+        self.loaded = False
+        self.create_index_calls = 0
+    def has_collection(self, name):
+        return True
+    def create_collection(self, **kw):
+        pass
+    def create_index(self, **kw):
+        self.create_index_calls += 1
+    def load_collection(self, collection_name, **kw):
+        self.loaded = True
+
+
+def test_ensure_collection_creates_index_for_existing_collection():
+    client = IndexTrackingClient()
+    store = MilvusStore(collection="c", client=client, embedding=FakeEmbed())
+    store.ensure_collection()
+    assert client.create_index_calls == 1
+    assert client.loaded is True

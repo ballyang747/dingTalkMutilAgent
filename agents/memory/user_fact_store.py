@@ -34,10 +34,20 @@ class UserFactStore:
         c = self._get_client()
         if not c.has_collection(self.collection):
             self._create(c)
+        # Always ensure the vector index exists (collection may be half-created
+        # without one). Idempotent — see MilvusStore.ensure_collection.
+        self._ensure_index(c)
         try:
             c.load_collection(self.collection)
         except Exception as e:
             logger.warning("load_collection failed (search may return empty): %s", e)
+
+    def _ensure_index(self, c):
+        try:
+            c.create_index(collection_name=self.collection, field_name="embedding",
+                           index_type="AUTOINDEX", metric_type="COSINE")
+        except Exception as e:
+            logger.debug("create_index skipped: %s", e)
 
     def _create(self, c):
         from pymilvus import CollectionSchema, FieldSchema, DataType
@@ -56,8 +66,6 @@ class UserFactStore:
             c.create_collection(collection_name=self.collection, schema=schema)
         except TypeError:
             c.create_collection(collection_name=self.collection)
-        c.create_index(collection_name=self.collection, field_name="embedding",
-                       index_type="AUTOINDEX", metric_type="COSINE")
 
     async def add_fact(self, user_id, content, kind="general"):
         emb = await self._embedding.embed(content)

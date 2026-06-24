@@ -77,6 +77,11 @@ class MilvusStore:
         c = self._get_client()
         if not c.has_collection(self.collection):
             self._create(c)
+        # Always make sure the vector index exists — a collection can land in
+        # a half-created state (exists but no index) after a failed/interrupted
+        # create, which makes load_collection fail with "index not found".
+        # create_index is idempotent: a "already exists" error is ignored.
+        self._ensure_index(c)
         # Load the collection so search can see sealed-segment data. Without
         # this, MilvusClient.search returns empty (segments not in memory).
         # load_collection on an already-loaded collection is a no-op.
@@ -84,6 +89,14 @@ class MilvusStore:
             c.load_collection(self.collection)
         except Exception as e:
             logger.warning("load_collection failed (search may return empty): %s", e)
+
+    def _ensure_index(self, c):
+        try:
+            c.create_index(collection_name=self.collection, field_name="embedding",
+                           index_type="AUTOINDEX", metric_type="COSINE")
+        except Exception as e:
+            # Index already exists, or client doesn't support it — safe to ignore.
+            logger.debug("create_index skipped: %s", e)
 
     def _create(self, c):
         from pymilvus import CollectionSchema, FieldSchema, DataType
@@ -107,8 +120,6 @@ class MilvusStore:
             c.create_collection(collection_name=self.collection, schema=schema)
         except TypeError:
             c.create_collection(collection_name=self.collection)
-        c.create_index(collection_name=self.collection, field_name="embedding",
-                       index_type="AUTOINDEX", metric_type="COSINE")
 
     async def add_message(self, session_id, user_id, role, content, importance=None):
         # Auto-score importance (heuristic) when the caller doesn't supply one,
