@@ -58,3 +58,7 @@ def test_uppercase_wiki_ingest_alias():
 
 def test_tool_map_has_wiki_query():
     assert Dispatcher.TOOL_MAP["wiki_query"] == ("wiki", "query")
+
+
+def test_tool_map_has_wiki_lint():
+    assert Dispatcher.TOOL_MAP["wiki_lint"] == ("wiki", "lint")

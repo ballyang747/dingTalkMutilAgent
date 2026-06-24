@@ -144,3 +144,39 @@ async def test_query_disabled():
     ex = WikiExecutor(llm=SeqLLM([]), wiki=None)
     out = await ex.query(user_input="x")
     assert "未启用" in out
+
+
+# --- W3: lint (health check report) ---
+
+@pytest.mark.asyncio
+async def test_lint_returns_report_with_issues(tmp_path):
+    wiki = _wiki(tmp_path)
+    wiki.write_source_page("短页", "短")  # short_page + unindexed
+    ex = WikiExecutor(llm=None, wiki=wiki)
+    report = await ex.lint()
+    assert "short_page" in report or "正文过短" in report or "未索引" in report or "unindexed" in report
+
+
+@pytest.mark.asyncio
+async def test_lint_clean_report(tmp_path):
+    wiki = _wiki(tmp_path)
+    wiki.write_source_page("标题A", "正文内容足够长，超过三十个字，没有问题。" * 2)
+    wiki.update_index(wiki.list_source_pages()[0], "标题A")
+    ex = WikiExecutor(llm=None, wiki=wiki)
+    report = await ex.lint()
+    assert "健康" in report or "未发现" in report
+
+
+@pytest.mark.asyncio
+async def test_lint_disabled():
+    ex = WikiExecutor(llm=None, wiki=None)
+    assert "未启用" in await ex.lint()
+
+
+@pytest.mark.asyncio
+async def test_lint_logs(tmp_path):
+    wiki = _wiki(tmp_path); wiki.ensure_layout()
+    ex = WikiExecutor(llm=None, wiki=wiki)
+    await ex.lint()
+    log = (tmp_path / "知识库" / "Wiki" / "log.md").read_text(encoding="utf-8")
+    assert "lint" in log

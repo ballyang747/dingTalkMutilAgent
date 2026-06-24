@@ -121,3 +121,79 @@ def test_list_source_pages(tmp_path):
     w.write_source_page("标题B", "内容B")
     pages = w.list_source_pages()
     assert len(pages) == 2
+
+
+# --- W3: lint (health check) ---
+
+def _write_raw(tmp_path, fname, content):
+    """Write a raw page bypassing write_source_page (to create malformed pages)."""
+    p = tmp_path / "知识库" / "Wiki" / "sources" / fname
+    p.parent.mkdir(parents=True, exist_ok=True)
+    p.write_text(content, encoding="utf-8")
+
+
+def test_lint_clean_kb_has_no_issues(tmp_path):
+    w = _wiki(tmp_path); w.ensure_layout()
+    fname = w.write_source_page("标题A", "正文内容足够长，超过三十个字，没有问题。" * 2)
+    w.update_index(fname, "标题A")  # properly indexed
+    issues = w.lint()
+    assert issues == []
+
+
+def test_lint_detects_missing_frontmatter(tmp_path):
+    w = _wiki(tmp_path); w.ensure_layout()
+    _write_raw(tmp_path, "2026-06-24-bad.md", "no frontmatter here, just body text that is long enough.")
+    issues = w.lint()
+    cats = [i.category for i in issues]
+    assert "missing_frontmatter" in cats
+
+
+def test_lint_detects_missing_title(tmp_path):
+    w = _wiki(tmp_path); w.ensure_layout()
+    _write_raw(tmp_path, "2026-06-24-notitle.md",
+               "---\nsource: x\ndate: 2026-06-24\n---\n\n正文内容足够长。" * 2)
+    issues = w.lint()
+    assert any(i.category == "missing_title" for i in issues)
+
+
+def test_lint_detects_short_page(tmp_path):
+    w = _wiki(tmp_path); w.ensure_layout()
+    w.write_source_page("短页", "短")
+    issues = w.lint()
+    assert any(i.category == "short_page" for i in issues)
+
+
+def test_lint_detects_unindexed_page(tmp_path):
+    w = _wiki(tmp_path); w.ensure_layout()
+    w.write_source_page("未索引", "正文内容足够长，超过三十个字，没有问题。" * 2)
+    # don't call update_index → page not in index.md
+    issues = w.lint()
+    assert any(i.category == "unindexed" for i in issues)
+
+
+def test_lint_detects_stale_index_entry(tmp_path):
+    w = _wiki(tmp_path); w.ensure_layout()
+    # need a real page so the KB isn't flagged empty (early return)
+    fname = w.write_source_page("真页", "正文内容足够长，超过三十个字，没有问题。" * 2)
+    w.update_index(fname, "真页")
+    w.update_index("2026-06-24-ghost.md", "不存在的页")  # stale: no actual file
+    issues = w.lint()
+    assert any(i.category == "stale_index" for i in issues)
+
+
+def test_lint_detects_duplicate_title(tmp_path):
+    w = _wiki(tmp_path); w.ensure_layout()
+    # same title in two DIFFERENT files (write_source_page would overwrite
+    # same slug, so use raw writes with distinct filenames)
+    _write_raw(tmp_path, "2026-06-23-dup.md",
+               "---\ntitle: 重复标题\n---\n\n正文内容足够长，超过三十个字，没有问题。" * 2)
+    _write_raw(tmp_path, "2026-06-24-dup.md",
+               "---\ntitle: 重复标题\n---\n\n另一篇正文内容足够长，超过三十个字。" * 2)
+    issues = w.lint()
+    assert any(i.category == "duplicate_title" for i in issues)
+
+
+def test_lint_empty_kb(tmp_path):
+    w = _wiki(tmp_path); w.ensure_layout()
+    issues = w.lint()
+    assert len(issues) == 1 and issues[0].category == "empty"

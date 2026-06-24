@@ -66,3 +66,10 @@ async def test_classify_wiki_query():
     llm = FakeLLM('{"action": "WIKI_QUERY", "intent": "wiki_query"}')
     r = await Router(llm=llm).classify("知识库里关于 Rust 的内容", {})
     assert r.action == "WIKI_QUERY"
+
+
+@pytest.mark.asyncio
+async def test_classify_wiki_lint():
+    llm = FakeLLM('{"action": "WIKI_LINT", "intent": "wiki_lint"}')
+    r = await Router(llm=llm).classify("检查一下知识库健康", {})
+    assert r.action == "WIKI_LINT"

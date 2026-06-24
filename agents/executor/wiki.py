@@ -187,3 +187,25 @@ class WikiExecutor:
             return "查询失败，请稍后重试"
         self._wiki.append_log("query", f"命中 {len(wanted)} 页: {q[:40]}")
         return text
+
+    async def lint(self, **ctx):
+        """W3: deterministic health check → formatted report + fix suggestions.
+
+        No LLM (structural checks only). LLM contradiction detection deferred.
+        """
+        if self._wiki is None:
+            return "Wiki 未启用"
+        issues = self._wiki.lint()
+        pages = self._wiki.list_source_pages()
+        self._wiki.append_log("lint", f"{len(issues)} 个问题")
+        if not issues:
+            return f"Wiki 健康，未发现问题（共 {len(pages)} 个页面）。"
+        errors = sum(1 for i in issues if i.severity == "error")
+        warnings = len(issues) - errors
+        lines = [f"Wiki 健康检查（共 {len(pages)} 个页面，发现 {len(issues)} 个问题：{errors} 错误 / {warnings} 警告）："]
+        for i in issues:
+            tag = "错误" if i.severity == "error" else "警告"
+            where = f" [{i.page}]" if i.page else ""
+            lines.append(f"[{tag}] {i.category}{where} — {i.detail}")
+            lines.append(f"  修复: {i.fix}")
+        return "\n".join(lines)

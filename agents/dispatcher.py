@@ -19,6 +19,7 @@ class Dispatcher:
         "recall_facts": ("memory", "recall_facts"),
         "wiki_ingest": ("wiki", "ingest"),
         "wiki_query": ("wiki", "query"),
+        "wiki_lint": ("wiki", "lint"),
         "answer": ("domain", "answer"),
     }
 

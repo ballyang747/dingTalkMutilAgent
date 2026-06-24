@@ -7,12 +7,40 @@ available.
 """
 import logging
 import re
+from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
 
 logger = logging.getLogger(__name__)
 
 _UNSAFE_FN = re.compile(r'[/\\:*?"<>|]')
+_TITLE_RE = re.compile(r'^title:\s*(.+?)\s*$', re.MULTILINE)
+
+
+@dataclass
+class WikiIssue:
+    """One finding from a Wiki lint pass."""
+    severity: str  # "error" | "warning"
+    category: str  # missing_frontmatter / missing_title / short_page / unindexed / stale_index / duplicate_title / empty
+    page: str = ""
+    detail: str = ""
+    fix: str = ""
+
+
+def _extract_title(page_md: str) -> str:
+    m = _TITLE_RE.search(page_md or "")
+    return m.group(1).strip() if m else ""
+
+
+def _strip_frontmatter(page_md: str) -> str:
+    """Return page body without the leading YAML frontmatter block."""
+    text = (page_md or "").lstrip()
+    if not text.startswith("---"):
+        return text
+    end = text.find("\n---", 3)
+    if end < 0:
+        return ""
+    return text[end + 4:].lstrip("\n")
 
 
 def _slugify(title: str) -> str:
@@ -108,6 +136,60 @@ class WikiManager:
         if not path.exists():
             return ""
         return path.read_text(encoding="utf-8")
+
+    # --- W3: lint (deterministic health check, no LLM) ---
+
+    def lint(self) -> list:
+        """Scan the Wiki for structural issues + fix suggestions.
+
+        Checks: empty KB, missing/empty frontmatter, missing title, short
+        body, sources↔index sync (unindexed pages + stale index entries),
+        duplicate titles. LLM-based contradiction detection is deferred
+        (heavy, unreliable); these deterministic checks cover the spec's
+        "孤立页面/缺失引用/数据空白" categories.
+        """
+        pages = self.list_source_pages()
+        if not pages:
+            return [WikiIssue("warning", "empty", "",
+                              "Wiki 无任何页面", "先归档一些文章")]
+        issues = []
+        index_text = self.read_index()
+        titles: dict[str, list[str]] = {}
+        for fname in pages:
+            text = self.read_page(fname)
+            if not text.lstrip().startswith("---"):
+                issues.append(WikiIssue("error", "missing_frontmatter", fname,
+                                        "缺少 YAML frontmatter",
+                                        "补全 frontmatter (title/source/date/tags)"))
+            title = _extract_title(text)
+            if not title:
+                issues.append(WikiIssue("error", "missing_title", fname,
+                                        "frontmatter 缺少 title",
+                                        "在 frontmatter 加 title: <标题>"))
+            else:
+                titles.setdefault(title, []).append(fname)
+            body = _strip_frontmatter(text)
+            if len(body.strip()) < 30:
+                issues.append(WikiIssue("warning", "short_page", fname,
+                                        f"正文过短({len(body.strip())}字)",
+                                        "补充内容或删除该页"))
+            if fname not in index_text:
+                issues.append(WikiIssue("warning", "unindexed", fname,
+                                        "页面未出现在 index.md",
+                                        "调用 update_index 或重新归档"))
+        for title, fnames in titles.items():
+            if len(fnames) > 1:
+                issues.append(WikiIssue("warning", "duplicate_title",
+                                        ", ".join(fnames),
+                                        f"标题重复: {title}",
+                                        "合并内容或重命名其中一篇"))
+        for m in re.finditer(r'sources/([^\s)]+\.md)', index_text):
+            ref = m.group(1)
+            if ref not in pages:
+                issues.append(WikiIssue("warning", "stale_index", ref,
+                                        "index 指向不存在的文件",
+                                        "从 index.md 删除该条目"))
+        return issues
 
 
 _DEFAULT_SCHEMA = """# Wiki Manager 操作规范（LLM 只读，勿改）
