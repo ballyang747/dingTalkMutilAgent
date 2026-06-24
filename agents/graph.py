@@ -1,4 +1,6 @@
+import asyncio
 import logging
+import time
 from typing import TypedDict
 
 from langgraph.graph import StateGraph, END
@@ -6,6 +8,17 @@ from langgraph.graph import StateGraph, END
 from agents.memory import format_history, format_facts, is_duplicate_fact
 
 logger = logging.getLogger(__name__)
+
+
+def _llm_timeout() -> float:
+    """Per-LLM-call timeout (seconds). A hung provider can't block the reply
+    longer than this. Read from settings so it's tunable without code changes.
+    """
+    try:
+        from config import get_settings
+        return float(get_settings().llm_call_timeout_seconds)
+    except Exception:
+        return 30.0
 
 
 class PlanState(TypedDict, total=False):
@@ -56,24 +69,31 @@ def build_graph(dispatcher, planner, router, security, pii, store, checkpointer=
         # Auto-extract memorable facts from this turn's (masked) user input
         # and store any new ones against the user. Runs before build_context
         # so a fact stated this turn is also recallable this turn. Best-effort:
-        # never breaks the turn on LLM/store errors.
+        # never breaks the turn on LLM/store errors (the LLM call is timed so
+        # a hung provider can't block the reply).
         if not fact_store or not fact_extractor:
             return {}
         user_input = state.get("masked_input", state.get("user_input", ""))
         user_id = state.get("user_id", "")
         if not user_input or not user_id:
             return {}
+        t0 = time.time()
         try:
-            for fact in await fact_extractor.extract(user_input):
+            facts = await asyncio.wait_for(fact_extractor.extract(user_input), timeout=_llm_timeout())
+            for fact in facts:
                 existing = await fact_store.search_facts(user_id, fact, top_k=3)
                 if is_duplicate_fact(fact, existing):
                     continue
                 await fact_store.add_fact(user_id, fact)
+        except asyncio.TimeoutError:
+            logger.warning("fact extraction timed out after %ss — skipping", _llm_timeout())
         except Exception as e:
             logger.warning("auto fact extract failed: %s", e)
+        logger.info("extract_facts done in %.2fs", time.time() - t0)
         return {}
 
     async def build_context(state):
+        t0 = time.time()
         ctx = {"user_input": state.get("masked_input", state.get("user_input", "")),
                "session_id": state.get("session_id", ""), "user_id": state.get("user_id", "")}
         # Rolling summary: if this session is long, compress the oldest batch
@@ -106,12 +126,15 @@ def build_graph(dispatcher, planner, router, security, pii, store, checkpointer=
             except Exception as e:
                 logger.warning("fact recall failed: %s", e)
         ctx["history"] = "\n".join(p for p in history_parts if p)
+        logger.info("build_context done in %.2fs", time.time() - t0)
         return {"context": ctx}
 
     async def reason(state):
         if state.get("response"):
             return {}
+        t0 = time.time()
         r = await router.classify(state["context"]["user_input"], state["context"])
+        logger.info("reason(%s) done in %.2fs", r.action, time.time() - t0)
         return {"action": r.action, "context": {**state["context"], "action": r.action, "requires_planner": r.requires_planner}}
 
     def route_decision(state):
@@ -132,11 +155,17 @@ def build_graph(dispatcher, planner, router, security, pii, store, checkpointer=
             tool = action
         else:
             tool = action if has_tool(action) else "answer"
+        t0 = time.time()
         try:
-            res = await dispatcher.dispatch_step(tool, state["context"])
+            res = await asyncio.wait_for(dispatcher.dispatch_step(tool, state["context"]),
+                                         timeout=_llm_timeout())
+        except asyncio.TimeoutError:
+            logger.warning("dispatch %s timed out after %ss", tool, _llm_timeout())
+            res = "[工具调用超时]"
         except Exception as e:
             logger.warning("dispatch %s failed: %s", tool, e)
             res = f"[工具调用失败: {e}]"
+        logger.info("execute(%s) done in %.2fs", tool, time.time() - t0)
         # guardrail: truncate oversized tool output
         from config import get_settings
         max_len = get_settings().tool_output_max_length
@@ -247,6 +276,16 @@ async def _run_plan(plan_obj, context, dispatcher):
 
 
 async def run_graph(graph, session_id, user_id, text):
+    """Run one turn. Wrapped in a timeout so a hung node (LLM provider stall)
+    can't hold the per-conversation lock forever — the caller gets an error
+    reply instead of silence + DingTalk retransmit storms.
+    """
     config = {"configurable": {"thread_id": session_id}}
-    state = await graph.ainvoke({"user_input": text, "session_id": session_id, "user_id": user_id}, config=config)
+    payload = {"user_input": text, "session_id": session_id, "user_id": user_id}
+    try:
+        timeout = _llm_timeout() * 3  # allow a few LLM calls per turn
+        state = await asyncio.wait_for(graph.ainvoke(payload, config=config), timeout=timeout)
+    except asyncio.TimeoutError:
+        logger.warning("graph run timed out after %ss for session %s", _llm_timeout() * 3, session_id)
+        return "处理超时，请稍后重试"
     return state.get("response", "")

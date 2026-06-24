@@ -232,3 +232,71 @@ async def test_graph_no_summary_below_threshold():
     await g.ainvoke({"user_input": "hi", "session_id": "s1", "user_id": "u1"},
                     config=_thread_config("s1"))
     assert store.summaries == []
+
+
+# --- timeout safety net (hang must not block the reply) ---
+
+@pytest.mark.asyncio
+async def test_run_graph_returns_timeout_message_on_hang(monkeypatch):
+    """A hung graph node must not hold the conversation lock forever —
+    run_graph times out and returns an error reply instead of silence."""
+    import asyncio
+    import agents.graph as gmod
+    from agents.graph import run_graph
+    monkeypatch.setattr(gmod, "_llm_timeout", lambda: 0.05)
+
+    class HangingGraph:
+        async def ainvoke(self, payload, config=None):
+            await asyncio.sleep(10)
+
+    out = await run_graph(HangingGraph(), "s1", "u1", "hi")
+    assert "超时" in out
+
+
+@pytest.mark.asyncio
+async def test_graph_execute_timeout_returns_timeout_message(monkeypatch):
+    """A hung tool dispatch is bounded by the per-call timeout."""
+    import asyncio
+    import agents.graph as gmod
+    monkeypatch.setattr(gmod, "_llm_timeout", lambda: 0.05)
+
+    class SlowDispatcher:
+        async def dispatch_step(self, tool, ctx):
+            await asyncio.sleep(10)
+            return "should not reach"
+
+    g = build_graph(dispatcher=SlowDispatcher(), planner=FakePlanner(),
+                    router=FakeRouter(), security=NoSecurity(), pii=NoPII(), store=NoStore())
+    out = await g.ainvoke({"user_input": "x", "session_id": "s1", "user_id": "u1"},
+                          config=_thread_config("s1"))
+    assert "超时" in out["response"]
+
+
+@pytest.mark.asyncio
+async def test_graph_extract_facts_timeout_does_not_break_turn(monkeypatch):
+    """A hung fact extractor is timed out and skipped; the turn still completes."""
+    import asyncio
+    import agents.graph as gmod
+    monkeypatch.setattr(gmod, "_llm_timeout", lambda: 0.05)
+
+    class HangingExtractor:
+        async def extract(self, user_input):
+            await asyncio.sleep(10)
+            return ["should not reach"]
+
+    class CapturingFactStore:
+        def __init__(self):
+            self.added = []
+        async def add_fact(self, *a, **k):
+            self.added.append(a)
+        async def search_facts(self, *a, **k):
+            return []
+
+    fact_store = CapturingFactStore()
+    g = build_graph(dispatcher=FakeDispatcher(), planner=FakePlanner(),
+                    router=FakeRouter(), security=NoSecurity(), pii=NoPII(), store=NoStore(),
+                    fact_store=fact_store, fact_extractor=HangingExtractor())
+    out = await g.ainvoke({"user_input": "x", "session_id": "s1", "user_id": "u1"},
+                          config=_thread_config("s1"))
+    assert "result:search_web" in out["response"]  # turn still completed
+    assert fact_store.added == []  # extraction timed out, nothing stored

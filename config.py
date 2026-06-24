@@ -62,6 +62,10 @@ class Settings(BaseSettings):
     tool_output_max_length: int = 4000
     tool_pii_check_writes: bool = False
 
+    # Per-LLM-call timeout (seconds). A hung provider can't block a reply
+    # longer than this; the whole turn is allowed ~3x this (multiple calls).
+    llm_call_timeout_seconds: float = 30.0
+
     # Checkpointer
     checkpointer_enabled: bool = True
     checkpointer_db_path: str = "./data/checkpoints.sqlite"
