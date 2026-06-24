@@ -252,7 +252,7 @@ T32-02: 空输入 → 通用回复
 tests/
 ├── test_agent_graph.py            # T04 Graph 端到端 + 超时 + 摘要触发 (12 tests)
 ├── test_dingtalk_client.py        # DingTalk Stream 客户端 (5 tests)
-├── test_dispatcher.py             # T02 Dispatcher 工具分发 (6 tests)
+├── test_dispatcher.py             # T02 Dispatcher 工具分发 (8 tests)
 ├── test_domain_executor.py        # T32 领域专家 + 历史注入 (4 tests)
 ├── test_embedding.py              # Embedding 服务 (2 tests)
 ├── test_fact_extractor.py         # 自动事实抽取 (plain ainvoke + JSON) (9 tests)
@@ -266,16 +266,18 @@ tests/
 ├── test_pii_masker_gliner.py      # GLiNER live（integration，1 test）
 ├── test_planner.py                # T03 Planner + DAG (4 tests)
 ├── test_repo_executor.py          # T06-T13 日程/TODO/知识库 (28 tests)
-├── test_router.py                 # T01 Router 意图分类 (plain ainvoke) (6 tests)
+├── test_router.py                 # T01 Router 意图分类 (plain ainvoke) (8 tests)
 ├── test_search_executor.py        # T30 搜索执行器 (4 tests)
 ├── test_security_filter.py        # T18-T20 安全过滤 (6 tests)
 ├── test_summary_agent.py          # 滚动摘要 + maybe_summarize (9 tests)
-└── test_user_fact_store.py        # 长期事实存储 (6 tests)
+├── test_user_fact_store.py        # 长期事实存储 (6 tests)
+├── test_wiki_executor.py          # Wiki ingest + query + lint (14 tests)
+└── test_wiki_manager.py           # WikiManager + lint + import (23 tests)
 ```
 
 **测试统计：**
-- 单元测试文件：20（+ 1 集成冒烟默认跳过）
-- 单元测试：**212 passed**，3 deselected（`pytest -q`）
+- 单元测试文件：22（+ 1 集成冒烟默认跳过）
+- 单元测试：**216 passed**，3 deselected（`pytest -q`）
 - 通过率：100%（单元测试）
 - 集成测试（`pytest -m integration`）需真实凭据，至今未真跑
 

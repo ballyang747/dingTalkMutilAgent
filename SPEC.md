@@ -218,8 +218,10 @@ vault/知识库/Wiki/
 | `ingest` | 用户粘贴的文章内容 | 处理的页面列表、摘要 |
 | `query` | 自然语言问题 | 回答（可含引用） |
 | `lint` | 无 | 问题列表 + 修复建议 |
-| `update_index` | 无 | 更新后的 index.md 内容 |
-| `append_log` | 操作类型 + 描述 | 确认写入 |
+| `update_index` | 无 | 更新后的 index.md 内容（内部方法，ingest/import 自动调用）|
+| `append_log` | 操作类型 + 描述 | 确认写入（内部方法，ingest/query/lint/import 自动调用）|
+
+> **批量导入**（无 LLM）：`WikiManager.import_page(content, title, source)` 把已有 .md 原样写入 sources/ + 更新 index + 同步 OSS；`scripts/import_kb.py` 递归导入整个文件夹，支持 `--exclude` 跳过噪声子目录（如原始转录）。用于把既有知识库搬进 Wiki 而不逐篇 LLM 摘要。
 
 **Schema 规范**（`.schema.md`）：
 - Wiki 目录结构说明

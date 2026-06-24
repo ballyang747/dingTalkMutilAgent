@@ -84,7 +84,8 @@ ding_talk_helper/
 │       └── embedding.py
 ├── services/{pii_masker,security,oss_client}.py
 ├── dingtalk/client.py        # Stream 客户端
-├── tests/                    # 212 单元测试 + 3 集成测试（默认跳过）
+├── tests/                    # 216 单元测试 + 3 集成测试（默认跳过）
+├── scripts/import_kb.py      # 批量导入现有 .md 到 OSS Wiki（无 LLM）
 ├── config.py / main.py
 ├── requirements.txt / pytest.ini
 └── docs/                     # 设计文档与实现计划
@@ -242,6 +243,22 @@ Wiki 健康检查（共 5 个页面，发现 2 个问题：1 错误 / 1 警告�
 
 > LLM 矛盾检测（语义层面）未做——重且不稳，留后续。
 
+### 导入现有知识库（批量，无 LLM）
+
+把一个**已有的 .md 文件夹**整体搬进 OSS Wiki（原样导入，不摘要、不调 LLM）：
+
+```bash
+python scripts/import_kb.py "P:/新建文件夹/aws" --exclude 原始转录
+```
+
+- 递归扫描文件夹，每个 .md 原样写入 `Wiki/sources/`（自动补 frontmatter，已有的保留）
+- 标题从 frontmatter → 首个 `# 标题` → 文件名推导
+- 每个文件 + index.md 同步 OSS；log.md 记一条批量导入
+- `--exclude 原始转录 草稿`：跳过路径中含这些片段的文件（如 raw 转录/草稿，只导提炼好的）
+- **重复运行安全**：同标题 → 同文件名 → 覆盖（相当于更新）
+
+导入后在钉钉里 `检查一下知识库健康` 验证，`知识库里关于 X 的内容` 走 WIKI_QUERY 查询。
+
 ### 生成的页面长这样
 
 ```markdown
@@ -291,7 +308,7 @@ vault/知识库/Wiki/
 
 ## 当前状态与限制
 
-- ✅ **212 个单元测试通过**（PII / Security / OSS / Milvus / Router / Dispatcher / Planner / Executors / Graph / DingTalk Client / 记忆格式化 / 事实抽取 / 摘要 / 用户事实存储 / LLM 配置 / Wiki）
+- ✅ **216 个单元测试通过**（PII / Security / OSS / Milvus / Router / Dispatcher / Planner / Executors / Graph / DingTalk Client / 记忆格式化 / 事实抽取 / 摘要 / 用户事实存储 / LLM 配置 / Wiki）
 - ✅ **记忆模块 MVP 功能完整并经真机验证**（2026-06-24）：对话历史按时间召回、跨会话 user_id 召回、长期事实（自动抽取+显式工具+上下文注入）、重要性×时效重排、滚动摘要、多轮对话上下文（ANSWER 路径带历史）
 - ✅ **应用已验证可启动并端到端跑通**（2026-06-24）：uvicorn 启动、钉钉 Stream 连接、search_web 联网回答、多轮对话总结、长期事实存储与召回全部 live 验证
 - ✅ **pymilvus 3.0 全部适配**：`create_collection` 传显式 schema（避免 auto-schema 要 dimension）、`create_index` 用 `IndexParams`（旧 kwargs 被静默忽略）、`load_collection`、Hit 按 `entity` 解析、插入后 `flush()` 让标量 query 可见、`list_indexes` 判重避免重复建索引
