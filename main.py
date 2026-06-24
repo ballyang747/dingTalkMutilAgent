@@ -1,10 +1,44 @@
 import asyncio
 import logging
+import os
+import sys
 from contextlib import asynccontextmanager
 
 from fastapi import FastAPI
 
-logging.basicConfig(level=logging.INFO)
+# Silence LangSmith tracing noise (403 spam) unless explicitly enabled.
+os.environ.setdefault("LANGSMITH_TRACING", "false")
+
+
+def configure_logging():
+    """Console logs show only app-level text flow; noisy libraries are quieted.
+
+    httpx/openai request logs, LangSmith 403s, and pymilvus's non-fatal search
+    ParamError (which dumps the full query vector) are suppressed so the console
+    stays readable — just incoming/outgoing message text and app warnings.
+    """
+    # Make the Windows console tolerate emoji/UTF-8 in replies without crashing.
+    for stream in (sys.stdout, sys.stderr):
+        try:
+            stream.reconfigure(encoding="utf-8", errors="replace")
+        except Exception:
+            pass
+    logging.basicConfig(
+        level=logging.WARNING,
+        format="%(asctime)s [%(levelname)s] %(name)s: %(message)s",
+    )
+    # App loggers stay informative.
+    for name in ("agents", "services", "main", "dingtalk"):
+        logging.getLogger(name).setLevel(logging.INFO)
+    # Noisy libraries: warnings/errors only (pymilvus CRITICAL to also mute the
+    # caught vector-dump search error).
+    for name in ("httpx", "httpcore", "openai", "langsmith", "urllib3", "dingtalk_stream"):
+        logging.getLogger(name).setLevel(logging.WARNING)
+    for name in ("pymilvus", "milvus"):
+        logging.getLogger(name).setLevel(logging.CRITICAL)
+
+
+configure_logging()
 logger = logging.getLogger(__name__)
 
 
@@ -98,12 +132,14 @@ async def _start_dingtalk():
             conversation_id = getattr(incoming, "conversation_id", "") or user_id
             if not text:
                 return
+            logger.info("收到消息 [user=%s conv=%s]: %s", user_id, conversation_id, text)
             try:
                 graph, run = await build_components()
                 reply_text = await run(graph, conversation_id, user_id, text)
             except Exception as e:
                 logger.exception("run_graph failed for dingtalk message: %s", e)
                 reply_text = "处理失败，请稍后重试"
+            logger.info("回复 [user=%s]: %s", user_id, reply_text)
             try:
                 await asyncio.to_thread(client.reply, incoming, reply_text)
             except Exception as e:
