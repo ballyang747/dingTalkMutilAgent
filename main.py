@@ -49,6 +49,20 @@ logger = logging.getLogger(__name__)
 
 _components = None
 
+# Per-conversation locks: the DingTalk stream fires on_message concurrently,
+# so two messages on the same conversation can race (out-of-order replies +
+# checkpointer state collisions). Serialize per conversation so replies land
+# in arrival order and graph state stays consistent.
+_conv_locks: dict[str, asyncio.Lock] = {}
+
+
+def _conv_lock(conversation_id: str) -> asyncio.Lock:
+    lock = _conv_locks.get(conversation_id)
+    if lock is None:
+        lock = asyncio.Lock()
+        _conv_locks[conversation_id] = lock
+    return lock
+
 
 async def build_components():
     """Build (and memoize) the graph + run_graph.
@@ -138,12 +152,13 @@ async def _start_dingtalk():
             if not text:
                 return
             logger.info("收到消息 [user=%s conv=%s]: %s", user_id, conversation_id, text)
-            try:
-                graph, run = await build_components()
-                reply_text = await run(graph, conversation_id, user_id, text)
-            except Exception as e:
-                logger.exception("run_graph failed for dingtalk message: %s", e)
-                reply_text = "处理失败，请稍后重试"
+            async with _conv_lock(conversation_id):
+                try:
+                    graph, run = await build_components()
+                    reply_text = await run(graph, conversation_id, user_id, text)
+                except Exception as e:
+                    logger.exception("run_graph failed for dingtalk message: %s", e)
+                    reply_text = "处理失败，请稍后重试"
             logger.info("回复 [user=%s]: %s", user_id, reply_text)
             try:
                 await asyncio.to_thread(client.reply, incoming, reply_text)
