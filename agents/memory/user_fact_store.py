@@ -8,7 +8,7 @@ keyed by user_id so they survive across conversations. ``client`` and
 import logging
 from datetime import datetime, timezone
 
-from agents.memory.milvus_store import _escape_filter_value, _parse_hits, _ensure_vector_index
+from agents.memory.milvus_store import _escape_filter_value, _parse_hits, _ensure_vector_index, _flush
 
 logger = logging.getLogger(__name__)
 
@@ -71,6 +71,7 @@ class UserFactStore:
             "embedding": emb,
             "created_at": datetime.now(timezone.utc).isoformat(),
         }])
+        _flush(c, self.collection)
 
     async def search_facts(self, user_id, query, top_k=5, emb=None):
         if emb is None:

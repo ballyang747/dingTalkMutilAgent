@@ -32,6 +32,21 @@ def _decay_half_life_days() -> float:
         return 7.0
 
 
+def _flush(c, collection_name: str):
+    """Flush inserted/deleted rows so scalar ``query`` can see them.
+
+    Milvus puts new inserts into a growing segment that vector ``search`` reads
+    immediately, but scalar ``query`` (used by count_messages / list_messages
+    for the rolling-summary path) only sees sealed segments — so without a
+    flush, count/list undercount and summarize can't find the oldest rows.
+    Best-effort: silently skipped if the client doesn't support flush.
+    """
+    try:
+        c.flush(collection_name)
+    except Exception:
+        pass
+
+
 def _ensure_vector_index(c, collection_name: str):
     """Create the embedding vector index if missing. Idempotent.
 
@@ -157,6 +172,7 @@ class MilvusStore:
             "content": content, "embedding": emb, "importance": importance,
             "is_summary": False, "created_at": datetime.now(timezone.utc).isoformat(),
         }])
+        _flush(c, self.collection)  # make scalar query (count/list) see the new row
 
     async def search(self, session_id, query, top_k=5, emb=None):
         """Recall within a single conversation (session-scoped).
@@ -232,9 +248,11 @@ class MilvusStore:
             "content": content, "embedding": emb, "importance": 1.0,
             "is_summary": True, "created_at": datetime.now(timezone.utc).isoformat(),
         }])
+        _flush(c, self.collection)
 
     async def delete_messages(self, ids):
         if not ids:
             return
         c = self._get_client()
         c.delete(self.collection, ids=ids)
+        _flush(c, self.collection)  # make scalar query stop seeing deleted rows

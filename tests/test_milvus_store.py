@@ -339,3 +339,41 @@ def test_ensure_collection_skips_create_when_index_exists():
     store.ensure_collection()
     assert client.create_index_calls == 0
     assert client.loaded is True
+
+
+# --- regression: flush after insert so scalar query sees new rows ---
+
+class FlushTrackingClient(FakeClient):
+    """Mimics real Milvus: scalar query can't see unflushed inserts. Tracks
+    flush calls so we verify add_message/add_summary/delete flush."""
+    def __init__(self):
+        super().__init__()
+        self.flush_calls = 0
+    def flush(self, collection_name):
+        self.flush_calls += 1
+    def delete(self, collection_name, ids=None, **kw):
+        pass
+
+
+@pytest.mark.asyncio
+async def test_add_message_flushes():
+    client = FlushTrackingClient()
+    store = MilvusStore(collection="c", client=client, embedding=FakeEmbed())
+    await store.add_message("s1", "u1", "user", "hi")
+    assert client.flush_calls == 1
+
+
+@pytest.mark.asyncio
+async def test_add_summary_flushes():
+    client = FlushTrackingClient()
+    store = MilvusStore(collection="c", client=client, embedding=FakeEmbed())
+    await store.add_summary("s1", "u1", "摘要")
+    assert client.flush_calls == 1
+
+
+@pytest.mark.asyncio
+async def test_delete_messages_flushes():
+    client = FlushTrackingClient()
+    store = MilvusStore(collection="c", client=client, embedding=FakeEmbed())
+    await store.delete_messages([1, 2])
+    assert client.flush_calls == 1
