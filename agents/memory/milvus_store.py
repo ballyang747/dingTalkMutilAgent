@@ -99,14 +99,16 @@ class MilvusStore:
             FieldSchema("created_at", DataType.VARCHAR, max_length=32),
         ]
         schema = CollectionSchema(fields)
-        # 真实：c.create_collection(self.collection, schema=schema); create_index
-        # 兼容 fake 的 create_collection(collection_name=...)
+        # pymilvus 3.0 MilvusClient.create_collection enters auto-schema mode
+        # (which requires `dimension`) when no schema is supplied — pass our
+        # explicit schema so it doesn't raise ParamError. Fake clients that
+        # only accept collection_name still work (schema is just an extra kwarg).
         try:
-            c.create_collection(collection_name=self.collection)
+            c.create_collection(collection_name=self.collection, schema=schema)
         except TypeError:
-            c.create_collection(self.collection, schema=schema)
-            c.create_index(collection_name=self.collection, field_name="embedding",
-                           index_type="AUTOINDEX", metric_type="COSINE")
+            c.create_collection(collection_name=self.collection)
+        c.create_index(collection_name=self.collection, field_name="embedding",
+                       index_type="AUTOINDEX", metric_type="COSINE")
 
     async def add_message(self, session_id, user_id, role, content, importance=None):
         # Auto-score importance (heuristic) when the caller doesn't supply one,

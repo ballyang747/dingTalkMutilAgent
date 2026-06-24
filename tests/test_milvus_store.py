@@ -218,3 +218,38 @@ async def test_delete_messages_by_ids():
     await store.add_message("s1", "u1", "user", "b")
     await store.delete_messages([0, 1])
     assert client.deleted == [0, 1]
+
+
+# --- regression: pymilvus 3.0 create_collection needs explicit schema ---
+
+class _ParamError(Exception):
+    pass
+
+
+class Pymilvus3FakeClient:
+    """Mimics pymilvus 3.0: create_collection without an explicit schema
+    enters auto-schema mode and requires `dimension` (else ParamError)."""
+    def __init__(self):
+        self.loaded = False
+        self.schema_passed = None
+    def has_collection(self, name):
+        return False
+    def create_collection(self, collection_name, schema=None, dimension=None, **kw):
+        if schema is None:
+            raise _ParamError("missing required argument: [dimension]")
+        self.schema_passed = schema
+    def create_index(self, **kw):
+        pass
+    def load_collection(self, collection_name, **kw):
+        self.loaded = True
+
+
+def test_ensure_collection_passes_explicit_schema():
+    """pymilvus 3.0 auto-schema needs `dimension`; we must pass our explicit
+    schema so create_collection doesn't raise ParamError. Regression for the
+    fact-store init failure that disabled long-term memory at startup."""
+    client = Pymilvus3FakeClient()
+    store = MilvusStore(collection="c", client=client, embedding=FakeEmbed())
+    store.ensure_collection()  # must not raise
+    assert client.schema_passed is not None
+    assert client.loaded is True

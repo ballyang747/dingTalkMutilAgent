@@ -50,12 +50,14 @@ class UserFactStore:
             FieldSchema("created_at", DataType.VARCHAR, max_length=32),
         ]
         schema = CollectionSchema(fields)
+        # pymilvus 3.0 needs an explicit schema (else auto-schema requires
+        # `dimension` and raises ParamError). See MilvusStore._create.
         try:
-            c.create_collection(collection_name=self.collection)
+            c.create_collection(collection_name=self.collection, schema=schema)
         except TypeError:
-            c.create_collection(self.collection, schema=schema)
-            c.create_index(collection_name=self.collection, field_name="embedding",
-                           index_type="AUTOINDEX", metric_type="COSINE")
+            c.create_collection(collection_name=self.collection)
+        c.create_index(collection_name=self.collection, field_name="embedding",
+                       index_type="AUTOINDEX", metric_type="COSINE")
 
     async def add_fact(self, user_id, content, kind="general"):
         emb = await self._embedding.embed(content)

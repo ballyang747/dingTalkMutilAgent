@@ -80,3 +80,33 @@ async def test_search_facts_parses_pymilvus3_dict_hits():
     res = await fs.search_facts("u1", "q", top_k=5)
     assert res[0]["content"] == "喜欢深色主题"
     assert res[0]["kind"] == "preference"
+
+
+# --- regression: pymilvus 3.0 create_collection needs explicit schema ---
+
+class _ParamError(Exception):
+    pass
+
+
+class Pymilvus3FactClient:
+    def __init__(self):
+        self.loaded = False
+        self.schema_passed = None
+    def has_collection(self, name):
+        return False
+    def create_collection(self, collection_name, schema=None, dimension=None, **kw):
+        if schema is None:
+            raise _ParamError("missing required argument: [dimension]")
+        self.schema_passed = schema
+    def create_index(self, **kw):
+        pass
+    def load_collection(self, collection_name, **kw):
+        self.loaded = True
+
+
+def test_ensure_collection_passes_explicit_schema():
+    client = Pymilvus3FactClient()
+    fs = UserFactStore(collection="user_facts", client=client, embedding=FakeEmbed())
+    fs.ensure_collection()  # must not raise
+    assert client.schema_passed is not None
+    assert client.loaded is True
