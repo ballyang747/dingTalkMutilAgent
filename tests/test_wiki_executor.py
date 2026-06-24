@@ -180,3 +180,26 @@ async def test_lint_logs(tmp_path):
     await ex.lint()
     log = (tmp_path / "知识库" / "Wiki" / "log.md").read_text(encoding="utf-8")
     assert "lint" in log
+
+
+# --- filename resolution: LLM may drop the date prefix ---
+
+@pytest.mark.asyncio
+async def test_query_resolves_page_without_date_prefix(tmp_path):
+    """Imported pages have a YYYY-MM-DD- prefix, but the LLM often returns the
+    title-based filename without it. Resolution must match by suffix/substring,
+    not just exact filename."""
+    wiki = _wiki(tmp_path)
+    # simulate an imported page: write_source_page prefixes the date
+    fname = wiki.write_source_page("chatgpt助力快速低成本启动独立站",
+                                   "ChatGPT 可生成文案、SEO 标题、邮件模板，助力独立站低成本启动。" * 2)
+    assert fname.startswith("2026-")  # date-prefixed
+    # LLM returns the name WITHOUT the date prefix
+    llm = SeqLLM([
+        '{"pages": ["chatgpt助力快速低成本启动独立站.md"]}',  # no date prefix
+        "ChatGPT 助力独立站 (来源: chatgpt助力快速低成本启动独立站)",
+    ])
+    ex = WikiExecutor(llm=llm, wiki=wiki)
+    out = await ex.query(user_input="chatgpt 怎么助力独立站")
+    assert "ChatGPT" in out or "独立站" in out
+    assert "未在知识库" not in out

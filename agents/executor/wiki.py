@@ -40,6 +40,37 @@ def _extract_title(page_md: str) -> str:
     return m.group(1).strip() if m else ""
 
 
+def _resolve_pages(candidates: list, actual: list, limit: int = 3) -> list:
+    """Map LLM-returned page names to real filenames, tolerantly.
+
+    The LLM often drops the ``YYYY-MM-DD-`` date prefix (or returns the title
+    as a filename), so exact matching fails. Try exact → suffix → substring,
+    dedup, cap at ``limit``.
+    """
+    actual_set = set(actual)
+    resolved, seen = [], set()
+    for c in candidates:
+        c = (c or "").strip()
+        if not c:
+            continue
+        pick = None
+        if c in actual_set:
+            pick = c
+        else:
+            cl = c.lower()
+            for p in actual:
+                pl = p.lower()
+                if pl.endswith(cl) or cl.endswith(pl) or cl in pl or pl in cl:
+                    pick = p
+                    break
+        if pick and pick not in seen:
+            seen.add(pick)
+            resolved.append(pick)
+        if len(resolved) >= limit:
+            break
+    return resolved
+
+
 def _parse_json_pages(text: str) -> list:
     """Parse the LLM's page-selection reply into a list of filenames.
 
@@ -171,8 +202,9 @@ class WikiExecutor:
         except Exception as e:
             logger.warning("wiki select failed: %s", e)
             return "查询失败，请稍后重试"
-        # Validate filenames actually exist (LLM may hallucinate).
-        wanted = [f for f in _parse_json_pages(sel_text) if f in set(pages)]
+        # Resolve LLM-returned names to real filenames (LLM may drop the date
+        # prefix or return titles — _resolve_pages matches tolerantly).
+        wanted = _resolve_pages(_parse_json_pages(sel_text), pages)
         if not wanted:
             self._wiki.append_log("query", f"无相关页: {q[:40]}")
             return "未在知识库中找到相关内容"
