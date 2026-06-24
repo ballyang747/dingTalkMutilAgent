@@ -13,6 +13,7 @@ class Settings(BaseSettings):
     llm_api_key: str = ""
     llm_api_base: str = "https://dashscope.aliyuncs.com/compatible-mode/v1"
     llm_model: str = "qwen3.6-max-preview"
+    llm_search_model: str = ""  # 搜索专用模型（空则回退 llm_model）；用更快模型加速 search_web
     llm_enable_search: bool = True
     llm_search_extension: bool = True
 
