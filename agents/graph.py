@@ -37,6 +37,24 @@ def _recall_timeout() -> float:
 # Background fact-extraction tasks, tracked so tests can await them.
 _pending_fact_tasks: set = set()
 
+# In-memory per-session message counter, so build_context can decide whether
+# to trigger rolling summary WITHOUT running the (slow) count_messages Milvus
+# query every turn. Resets on restart; that just means summarize won't fire
+# until `threshold` more messages accumulate after a restart — acceptable for
+# a best-effort compression.
+_session_msg_counts: dict[str, int] = {}
+
+
+def _tool_dispatch_timeout() -> float:
+    """Timeout for execute's tool dispatch (e.g. search_web). Web search +
+    synthesis is legitimately slower than a classification call, so it gets
+    its own (longer) budget — distinct from llm_call_timeout_seconds."""
+    try:
+        from config import get_settings
+        return float(get_settings().tool_dispatch_timeout_seconds)
+    except Exception:
+        return 40.0
+
 
 async def _safe_extract_facts(fact_extractor, fact_store, user_id, user_input):
     """Background fact extraction — best-effort, never raises to the caller.
@@ -131,16 +149,27 @@ def build_graph(dispatcher, planner, router, security, pii, store, checkpointer=
                 return None
 
         # Rolling summary: if this session is long, compress the oldest batch
-        # into a summary before recall so history stays compact. Best-effort.
+        # into a summary before recall so history stays compact. Use the
+        # in-memory counter to decide — avoids the slow count_messages Milvus
+        # query every turn (was 10s/turn). Only when the counter crosses the
+        # threshold do we do the (still bounded) summarize work.
         if summary_agent:
             try:
                 from config import get_settings
                 from agents.summary_agent import maybe_summarize
                 s = get_settings()
                 if s.memory_summarize_enabled:
-                    await _bounded(maybe_summarize(store, ctx["session_id"], ctx["user_id"], summary_agent,
-                                                   threshold=s.memory_summarize_threshold,
-                                                   batch=s.memory_summarize_batch), "summarize")
+                    sid = ctx["session_id"]
+                    _session_msg_counts[sid] = _session_msg_counts.get(sid, 0) + 1
+                    count = _session_msg_counts[sid]
+                    if count > s.memory_summarize_threshold:
+                        summarized = await _bounded(
+                            maybe_summarize(store, sid, ctx["user_id"], summary_agent,
+                                            threshold=s.memory_summarize_threshold,
+                                            batch=s.memory_summarize_batch, count=count),
+                            "summarize")
+                        if summarized:
+                            _session_msg_counts[sid] = max(0, count - s.memory_summarize_batch)
             except Exception as e:
                 logger.warning("summarize trigger failed: %s", e)
 
@@ -193,11 +222,12 @@ def build_graph(dispatcher, planner, router, security, pii, store, checkpointer=
         else:
             tool = action if has_tool(action) else "answer"
         t0 = time.time()
+        tdt = _tool_dispatch_timeout()
         try:
             res = await asyncio.wait_for(dispatcher.dispatch_step(tool, state["context"]),
-                                         timeout=_llm_timeout())
+                                         timeout=tdt)
         except asyncio.TimeoutError:
-            logger.warning("dispatch %s timed out after %ss", tool, _llm_timeout())
+            logger.warning("dispatch %s timed out after %ss", tool, tdt)
             res = "[工具调用超时]"
         except Exception as e:
             logger.warning("dispatch %s failed: %s", tool, e)

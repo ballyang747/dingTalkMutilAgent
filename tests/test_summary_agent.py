@@ -103,3 +103,24 @@ async def test_maybe_summarize_noop_without_store_or_agent():
     out1 = await maybe_summarize(None, "s1", "u1", FakeSummaryAgent())
     out2 = await maybe_summarize(FakeStore(count=999), "s1", "u1", None)
     assert out1 is None and out2 is None
+
+
+@pytest.mark.asyncio
+async def test_maybe_summarize_uses_provided_count_skips_count_query():
+    """When count is supplied (e.g. from the in-memory counter), the slow
+    count_messages Milvus query must NOT run — it was 10s/turn when called
+    every turn."""
+    class CountTrackingStore(FakeStore):
+        def __init__(self):
+            super().__init__(count=999, oldest=[{"_id": 1, "content": "a"}])
+            self.count_calls = 0
+        async def count_messages(self, sid):
+            self.count_calls += 1
+            return 999
+
+    fs = CountTrackingStore()
+    out = await maybe_summarize(fs, "s1", "u1", FakeSummaryAgent("S"),
+                                threshold=20, batch=10, count=25)
+    assert out == "S"
+    assert fs.count_calls == 0  # count_messages skipped
+    assert fs.summaries == ["S"]

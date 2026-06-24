@@ -56,7 +56,7 @@ class SummaryAgent:
 
 
 async def maybe_summarize(store, session_id, user_id, summary_agent,
-                          threshold: int = 20, batch: int = 10):
+                          threshold: int = 20, batch: int = 10, count: int = None):
     """Compress the oldest ``batch`` messages into one summary if the session
     has more than ``threshold`` non-summary messages.
 
@@ -64,14 +64,20 @@ async def maybe_summarize(store, session_id, user_id, summary_agent,
     the LLM returns an empty summary the originals are NOT deleted (we'd rather
     keep raw messages than lose them to a failed compression). Returns the
     summary text, or None if nothing was summarized.
+
+    ``count`` lets the caller pass a pre-computed message count (e.g. from an
+    in-memory counter) so we can skip the ``count_messages`` Milvus query —
+    that query was the dominant build_context cost (10s/turn) when run every
+    turn.
     """
     if not store or not summary_agent:
         return None
-    try:
-        count = await store.count_messages(session_id)
-    except Exception as e:
-        logger.warning("count_messages failed: %s", e)
-        return None
+    if count is None:
+        try:
+            count = await store.count_messages(session_id)
+        except Exception as e:
+            logger.warning("count_messages failed: %s", e)
+            return None
     if count <= threshold:
         return None
     try:

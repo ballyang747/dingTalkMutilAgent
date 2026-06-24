@@ -223,6 +223,8 @@ class FakeSummaryAgent:
 
 @pytest.mark.asyncio
 async def test_graph_triggers_rolling_summary():
+    import agents.graph as gmod
+    gmod._session_msg_counts["s1"] = 25  # over threshold → trigger summarize
     store = SummaryTriggerStore(count=25, batch=[{"_id": 1, "content": "old"}])
     sa = FakeSummaryAgent()
     g = build_graph(dispatcher=FakeDispatcher(), planner=FakePlanner(),
@@ -236,6 +238,8 @@ async def test_graph_triggers_rolling_summary():
 
 @pytest.mark.asyncio
 async def test_graph_no_summary_below_threshold():
+    import agents.graph as gmod
+    gmod._session_msg_counts["s1"] = 5  # under threshold → no summarize
     store = SummaryTriggerStore(count=5)
     g = build_graph(dispatcher=FakeDispatcher(), planner=FakePlanner(),
                     router=FakeRouter(), security=NoSecurity(), pii=NoPII(), store=store,
@@ -266,10 +270,10 @@ async def test_run_graph_returns_timeout_message_on_hang(monkeypatch):
 
 @pytest.mark.asyncio
 async def test_graph_execute_timeout_returns_timeout_message(monkeypatch):
-    """A hung tool dispatch is bounded by the per-call timeout."""
+    """A hung tool dispatch is bounded by the tool-dispatch timeout."""
     import asyncio
     import agents.graph as gmod
-    monkeypatch.setattr(gmod, "_llm_timeout", lambda: 0.05)
+    monkeypatch.setattr(gmod, "_tool_dispatch_timeout", lambda: 0.05)
 
     class SlowDispatcher:
         async def dispatch_step(self, tool, ctx):

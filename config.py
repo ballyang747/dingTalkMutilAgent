@@ -65,6 +65,9 @@ class Settings(BaseSettings):
     # Per-LLM-call timeout (seconds). A hung provider can't block a reply
     # longer than this; the whole turn is allowed ~3x this (multiple calls).
     llm_call_timeout_seconds: float = 30.0
+    # Tool-dispatch timeout (seconds) — for execute (e.g. search_web), which
+    # is legitimately slower than a classification call (web search + synth).
+    tool_dispatch_timeout_seconds: float = 40.0
     # Per-recall-op timeout in build_context (embedding/Milvus/summarize).
     # Smaller than the LLM timeout so a slow embedding degrades to empty
     # history instead of blowing the turn budget.
