@@ -52,3 +52,10 @@ async def test_classify_falls_back_on_unparseable_text():
 def test_system_prompt_contains_json_keyword():
     """DashScope json_mode requires the literal word 'json' in the messages."""
     assert "json" in SYSTEM_PROMPT.lower()
+
+
+@pytest.mark.asyncio
+async def test_classify_wiki_ingest():
+    llm = FakeLLM('{"action": "WIKI_INGEST", "intent": "wiki_archive"}')
+    r = await Router(llm=llm).classify("归档这篇文章: ...", {})
+    assert r.action == "WIKI_INGEST"

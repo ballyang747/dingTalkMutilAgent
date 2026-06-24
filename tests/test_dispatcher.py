@@ -46,3 +46,11 @@ def test_uppercase_fact_aliases():
     d = make()
     assert d.has_tool("STORE_FACT") is True
     assert d.has_tool("RECALL_FACTS") is True
+
+
+def test_tool_map_has_wiki_ingest():
+    assert Dispatcher.TOOL_MAP["wiki_ingest"] == ("wiki", "ingest")
+
+
+def test_uppercase_wiki_ingest_alias():
+    assert make().has_tool("WIKI_INGEST") is True

@@ -11,6 +11,7 @@ DELETE_TODO (删待办), UPDATE_TODO (改待办), COMPLETE_TODO (标记待办完
 SEARCH_KNOWLEDGE (查知识库),
 STORE_FACT (用户要求记住某事/偏好/背景，如"记住我喜欢…") ,
 RECALL_FACTS (用户问你还记得我什么/我的偏好/关于我的事),
+WIKI_INGEST (用户粘贴一段较长的文章/资料并要求归档/存入知识库，如"归档这篇文章: ..."),
 ANSWER (普通问答), PLAN (需多步规划)。
 以 JSON 格式输出，形如 {"action": "...", "intent": "...", "requires_planner": false, "reasoning": "..."}。"""
 

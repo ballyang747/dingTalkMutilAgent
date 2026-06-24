@@ -91,6 +91,8 @@ async def build_components():
     from agents.executor.repo import RepoExecutor
     from agents.executor.memory import MemoryExecutor
     from agents.executor.domain import DomainExecutor
+    from agents.executor.wiki import WikiExecutor
+    from agents.wiki.manager import WikiManager
     from agents.graph import build_graph, run_graph, make_checkpointer
 
     s = get_settings()
@@ -116,11 +118,22 @@ async def build_components():
     summary_agent = SummaryAgent(get_llm()) if s.memory_summarize_enabled else None
     router = Router(get_llm())
     planner = PlannerAgent(get_llm())
+    wiki = None
+    if s.wiki_enabled:
+        try:
+            wiki = WikiManager(s.obsidian_vault_path, oss=oss,
+                               knowledge_folder=s.obsidian_knowledge_folder,
+                               wiki_subfolder=s.wiki_subfolder, oss_prefix=s.oss_wiki_prefix)
+            wiki.ensure_layout()
+        except Exception as e:
+            logger.warning("wiki init failed (wiki ingest disabled): %s", e)
+            wiki = None
     executors = {
         "search": SearchExecutor(get_llm_with_search()),
         "repo": RepoExecutor(s.obsidian_vault_path, oss=oss, schedule_folder=s.obsidian_schedule_folder),
         "memory": MemoryExecutor(store, fact_store=fact_store),
         "domain": DomainExecutor(get_llm()),
+        "wiki": WikiExecutor(get_llm(), wiki=wiki),
     }
     dispatcher = Dispatcher(executors)
     checkpointer = await make_checkpointer(s.checkpointer_db_path) if s.checkpointer_enabled else None

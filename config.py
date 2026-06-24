@@ -42,6 +42,9 @@ class Settings(BaseSettings):
     obsidian_vault_path: str = "./vault"
     obsidian_schedule_folder: str = "日程"
     obsidian_knowledge_folder: str = "知识库"
+    wiki_enabled: bool = True
+    wiki_subfolder: str = "Wiki"
+    oss_wiki_prefix: str = "wiki/"
 
     # PII
     enable_pii_masking: bool = True

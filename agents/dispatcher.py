@@ -17,6 +17,7 @@ class Dispatcher:
         "store": ("memory", "store"),
         "store_fact": ("memory", "store_fact"),
         "recall_facts": ("memory", "recall_facts"),
+        "wiki_ingest": ("wiki", "ingest"),
         "answer": ("domain", "answer"),
     }
 
