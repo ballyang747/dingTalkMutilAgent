@@ -16,8 +16,8 @@ def get_llm_with_search():
     return ChatOpenAI(
         model=s.llm_model, api_key=s.llm_api_key, base_url=s.llm_api_base,
         temperature=0.3,
-        model_kwargs={"extra_body": {
+        extra_body={
             "enable_search": s.llm_enable_search,
             "search_options": {"enable_result_wrapper": s.llm_search_extension},
-        }},
+        },
     )
