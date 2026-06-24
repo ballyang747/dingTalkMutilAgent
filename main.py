@@ -159,3 +159,11 @@ async def chat_callback(conversation_id: str, user_id: str, text: str) -> str:
 @app.get("/health")
 async def health():
     return {"status": "ok"}
+
+
+if __name__ == "__main__":
+    # 快速启动：python main.py
+    # 等价于 python -m uvicorn main:app --reload --host 0.0.0.0 --port 8000
+    import uvicorn
+
+    uvicorn.run("main:app", host="0.0.0.0", port=8000, reload=True)
