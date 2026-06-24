@@ -188,6 +188,27 @@ def test_extract_fields_chinese_date_and_delete_cmd():
     assert "刪除" not in content
 
 
+def test_extract_fields_bare_traditional_delete_prefix():
+    """Bare '刪除代辦' (trad, no 信息) must strip cleanly so the leftover
+    '代辦' noun doesn't break line matching. Regression for the bug where
+    only the 2-char '刪除' matched, yielding content='代辦 要和aa哥開會'."""
+    from agents.executor.repo import _extract_fields
+    content, date_str = _extract_fields("刪除代辦 6月27日要和aa哥開會")
+    assert date_str == "6月27日"
+    assert "代辦" not in content
+    assert "aa哥開會" in content
+
+
+def test_delete_todo_bare_traditional_prefix_matches(tmp_path):
+    from agents.executor.repo import RepoExecutor
+    ex = RepoExecutor(vault_path=str(tmp_path), schedule_folder="日程")
+    ex.write_todo(content="6月27日要和aa哥開會", date="2026-06-27", user_id="u1")
+    msg = ex.delete_todo(user_input="刪除代辦 6月27日要和aa哥開會", user_id="u1")
+    assert msg == "已删除"
+    body = (tmp_path / "日程" / "2026-06.md").read_text(encoding="utf-8")
+    assert "aa哥開會" not in body
+
+
 def test_delete_todo_extracts_from_user_input(tmp_path):
     from agents.executor.repo import RepoExecutor
     ex = RepoExecutor(vault_path=str(tmp_path), schedule_folder="日程")

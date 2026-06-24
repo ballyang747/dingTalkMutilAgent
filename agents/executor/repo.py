@@ -20,8 +20,14 @@ _DATE_PATTERNS = [
 _CMD_PREFIXES = [
     "加入todo list", "加入待办", "添加待办", "加个待办", "新增待办",
     "写待办", "记录待办", "加入日程", "添加日程", "记录日程",
-    "刪除代辦信息", "删除代办信息", "刪除待辦", "删除待办", "刪除代办", "删除代办",
-    "删掉待办", "完成待办", "完成代办", "已完成待办", "已完成代办",
+    # Delete — cover trad 「辦」/simp 「办」 and 「待辦/待办/代辦/代办」 variants.
+    "刪除代辦信息", "删除代辦信息", "刪除代办信息", "删除代办信息",
+    "刪除代辦", "删除代辦", "刪除代办", "删除代办",
+    "刪除待辦", "删除待辦", "刪除待办", "删除待办",
+    "删掉代辦", "删掉代办", "删掉待辦", "删掉待办",
+    # Complete — same trad/simp coverage.
+    "已完成代辦", "已完成代办", "已完成待辦", "已完成待办",
+    "完成代辦", "完成代办", "完成待辦", "完成待办",
     "已完成todo", "完成todo", "标记完成", "标记已完成",
     "加入todo", "记录", "刪除", "删除", "加入", "todo",
 ]
@@ -50,6 +56,9 @@ def _extract_fields(user_input: str) -> tuple[str, str]:
     if date_str:
         text = text.replace(date_str, "")
     text = re.sub(r"[\s,，:：]+", " ", text).strip(" ,，:：")
+    # Strip any command-noun residue left after prefix stripping (e.g. a
+    # trad/simp variant we didn't enumerate), so it doesn't break line matching.
+    text = re.sub(r"^(代辦|代办|待辦|待办|todo|list)\s*", "", text, flags=re.IGNORECASE)
     return text, date_str
 
 
