@@ -312,3 +312,30 @@ def test_ensure_collection_passes_index_params_object():
     assert client.create_index_calls == 1
     assert client.index_params is not None
     assert client.loaded is True
+
+
+# --- regression: don't recreate an existing index ---
+
+class ExistingIndexClient:
+    """Collection already has an index on `embedding`. create_index must be
+    skipped — pymilvus allows at most one index per field and raises a noisy
+    'at most one distinct index is allowed per field' ERROR on recreate."""
+    def __init__(self):
+        self.loaded = False
+        self.create_index_calls = 0
+    def has_collection(self, name):
+        return True
+    def list_indexes(self, collection_name, field_name="", **kw):
+        return ["embedding"]
+    def create_index(self, **kw):
+        self.create_index_calls += 1
+    def load_collection(self, collection_name, **kw):
+        self.loaded = True
+
+
+def test_ensure_collection_skips_create_when_index_exists():
+    client = ExistingIndexClient()
+    store = MilvusStore(collection="c", client=client, embedding=FakeEmbed())
+    store.ensure_collection()
+    assert client.create_index_calls == 0
+    assert client.loaded is True

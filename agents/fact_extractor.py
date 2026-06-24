@@ -97,10 +97,12 @@ class FactExtractor:
             # Some providers return a bare list for a single-field schema.
             return _coerce_facts(result)
         except Exception as e:
-            # with_structured_output can raise when the model returns something
-            # the parser can't validate (e.g. a bare list). Fall back to a plain
-            # ainvoke + JSON parse so extraction degrades gracefully.
-            logger.warning("fact extraction structured failed, trying JSON fallback: %s", e)
+            # with_structured_output raises when the model returns something the
+            # parser can't validate (e.g. DashScope's bare list for a
+            # single-field schema). This is expected for some providers, so
+            # fall back to a plain ainvoke + JSON parse at debug level — only
+            # warn if the fallback also fails.
+            logger.debug("fact extraction structured failed, trying JSON fallback: %s", e)
         try:
             resp = await llm.ainvoke(messages)
             text = getattr(resp, "content", str(resp))

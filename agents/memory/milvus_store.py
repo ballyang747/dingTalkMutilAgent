@@ -39,7 +39,17 @@ def _ensure_vector_index(c, collection_name: str):
     (built via ``MilvusClient.prepare_index_params().add_index(...)``); passing
     ``index_type``/``metric_type`` as kwargs is silently ignored and creates
     no index, which makes ``load_collection`` fail with "index not found".
+
+    pymilvus also allows at most one index per field, so we must check
+    ``list_indexes`` first — calling ``create_index`` on an already-indexed
+    field raises a noisy ERROR traceback (logged by pymilvus itself) on every
+    startup, even though we'd swallow the exception.
     """
+    try:
+        if c.list_indexes(collection_name, field_name="embedding"):
+            return  # index already exists — nothing to do
+    except Exception:
+        pass  # client doesn't support list_indexes (e.g. test fakes) — proceed
     from pymilvus import MilvusClient
     index_params = MilvusClient.prepare_index_params()
     index_params.add_index(field_name="embedding", index_type="AUTOINDEX", metric_type="COSINE")
