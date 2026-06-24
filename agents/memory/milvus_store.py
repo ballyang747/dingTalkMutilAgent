@@ -158,13 +158,17 @@ class MilvusStore:
             "is_summary": False, "created_at": datetime.now(timezone.utc).isoformat(),
         }])
 
-    async def search(self, session_id, query, top_k=5):
-        """Recall within a single conversation (session-scoped)."""
+    async def search(self, session_id, query, top_k=5, emb=None):
+        """Recall within a single conversation (session-scoped).
+
+        ``emb`` lets a caller pass a pre-computed query embedding so multiple
+        searches (e.g. conversation + facts) share one embedding call.
+        """
         safe_sid = _escape_filter_value(session_id)
         return await self._search(filter=f'session_id == "{safe_sid}"',
-                                  query=query, top_k=top_k)
+                                  query=query, top_k=top_k, emb=emb)
 
-    async def search_by_user(self, user_id, query, top_k=5):
+    async def search_by_user(self, user_id, query, top_k=5, emb=None):
         """Long-term recall across all of a user's conversations (user-scoped).
 
         Used for cross-session memory: "what has this user told me before",
@@ -172,11 +176,12 @@ class MilvusStore:
         """
         safe_uid = _escape_filter_value(user_id)
         return await self._search(filter=f'user_id == "{safe_uid}"',
-                                  query=query, top_k=top_k)
+                                  query=query, top_k=top_k, emb=emb)
 
-    async def _search(self, filter, query, top_k):
+    async def _search(self, filter, query, top_k, emb=None):
         from agents.memory import rerank_hits
-        emb = await self._embedding.embed(query)
+        if emb is None:
+            emb = await self._embedding.embed(query)
         c = self._get_client()
         # pymilvus 3.0 MilvusClient.search requires `data` as a list of vectors
         # (data=[emb]); a bare vector raises ParamError "search_data value [...] is illegal".

@@ -138,8 +138,17 @@ class CapturingFactStore:
         self.existing = existing or []
     async def add_fact(self, user_id, content, kind="general"):
         self.added.append((user_id, content, kind))
-    async def search_facts(self, user_id, query, top_k=5):
+    async def search_facts(self, user_id, query, top_k=5, emb=None):
         return list(self.existing)
+
+
+async def _drain_fact_tasks():
+    """extract_facts runs fire-and-forget; await pending tasks so tests can
+    assert what got stored."""
+    import asyncio
+    import agents.graph as gmod
+    if gmod._pending_fact_tasks:
+        await asyncio.gather(*list(gmod._pending_fact_tasks), return_exceptions=True)
 
 
 @pytest.mark.asyncio
@@ -151,6 +160,7 @@ async def test_graph_auto_extracts_and_stores_new_fact():
                     fact_store=fs, fact_extractor=fe)
     await g.ainvoke({"user_input": "我喜欢用 python", "session_id": "s1", "user_id": "u1"},
                     config=_thread_config("s1"))
+    await _drain_fact_tasks()
     assert fs.added and fs.added[0][1] == "喜欢用 python"
 
 
@@ -163,6 +173,7 @@ async def test_graph_skips_duplicate_fact():
                     fact_store=fs, fact_extractor=fe)
     await g.ainvoke({"user_input": "喜欢 python", "session_id": "s1", "user_id": "u1"},
                     config=_thread_config("s1"))
+    await _drain_fact_tasks()
     assert fs.added == []
 
 
@@ -273,30 +284,27 @@ async def test_graph_execute_timeout_returns_timeout_message(monkeypatch):
 
 
 @pytest.mark.asyncio
-async def test_graph_extract_facts_timeout_does_not_break_turn(monkeypatch):
-    """A hung fact extractor is timed out and skipped; the turn still completes."""
+async def test_graph_extract_facts_runs_in_background():
+    """Fact extraction is fire-and-forget: a slow extractor must not delay the
+    reply. The turn completes immediately; facts land afterward."""
     import asyncio
-    import agents.graph as gmod
-    monkeypatch.setattr(gmod, "_llm_timeout", lambda: 0.05)
+    import time
 
-    class HangingExtractor:
+    class SlowExtractor:
         async def extract(self, user_input):
-            await asyncio.sleep(10)
-            return ["should not reach"]
-
-    class CapturingFactStore:
-        def __init__(self):
-            self.added = []
-        async def add_fact(self, *a, **k):
-            self.added.append(a)
-        async def search_facts(self, *a, **k):
-            return []
+            await asyncio.sleep(1.0)
+            return ["喜欢 python"]
 
     fact_store = CapturingFactStore()
     g = build_graph(dispatcher=FakeDispatcher(), planner=FakePlanner(),
                     router=FakeRouter(), security=NoSecurity(), pii=NoPII(), store=NoStore(),
-                    fact_store=fact_store, fact_extractor=HangingExtractor())
+                    fact_store=fact_store, fact_extractor=SlowExtractor())
+    t0 = time.time()
     out = await g.ainvoke({"user_input": "x", "session_id": "s1", "user_id": "u1"},
                           config=_thread_config("s1"))
-    assert "result:search_web" in out["response"]  # turn still completed
-    assert fact_store.added == []  # extraction timed out, nothing stored
+    elapsed = time.time() - t0
+    assert "result:search_web" in out["response"]  # turn completed
+    assert elapsed < 0.5  # didn't wait for the 1s extraction
+    assert fact_store.added == []  # background still running
+    await _drain_fact_tasks()
+    assert fact_store.added and fact_store.added[0][1] == "喜欢 python"

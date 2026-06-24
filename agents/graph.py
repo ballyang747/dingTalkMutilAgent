@@ -21,6 +21,40 @@ def _llm_timeout() -> float:
         return 30.0
 
 
+def _recall_timeout() -> float:
+    """Per-recall-op timeout (embedding call / Milvus search / summarize) in
+    build_context. Kept smaller than the LLM timeout so a slow DashScope
+    embedding can't blow the whole turn budget — recall degrades to empty
+    instead of hanging the reply.
+    """
+    try:
+        from config import get_settings
+        return float(get_settings().memory_recall_timeout_seconds)
+    except Exception:
+        return 10.0
+
+
+# Background fact-extraction tasks, tracked so tests can await them.
+_pending_fact_tasks: set = set()
+
+
+async def _safe_extract_facts(fact_extractor, fact_store, user_id, user_input):
+    """Background fact extraction — best-effort, never raises to the caller.
+
+    Runs out-of-band so the per-turn LLM cost of mem0-style extraction
+    (~10s on a slow provider) doesn't block the reply. Facts surface on
+    subsequent turns, not this one.
+    """
+    try:
+        for fact in await fact_extractor.extract(user_input):
+            existing = await fact_store.search_facts(user_id, fact, top_k=3)
+            if is_duplicate_fact(fact, existing):
+                continue
+            await fact_store.add_fact(user_id, fact)
+    except Exception as e:
+        logger.warning("auto fact extract failed: %s", e)
+
+
 class PlanState(TypedDict, total=False):
     user_input: str
     session_id: str
@@ -33,7 +67,7 @@ class PlanState(TypedDict, total=False):
 
 
 def build_graph(dispatcher, planner, router, security, pii, store, checkpointer=None,
-                fact_store=None, fact_extractor=None, summary_agent=None):
+                fact_store=None, fact_extractor=None, summary_agent=None, embedding=None):
     g = StateGraph(PlanState)
 
     async def security_filter(state):
@@ -66,36 +100,36 @@ def build_graph(dispatcher, planner, router, security, pii, store, checkpointer=
         return {}
 
     async def extract_facts(state):
-        # Auto-extract memorable facts from this turn's (masked) user input
-        # and store any new ones against the user. Runs before build_context
-        # so a fact stated this turn is also recallable this turn. Best-effort:
-        # never breaks the turn on LLM/store errors (the LLM call is timed so
-        # a hung provider can't block the reply).
+        # Schedule fact extraction as a BACKGROUND task so its ~10s LLM call
+        # doesn't block the reply. Facts are for future turns, not this one.
+        # Tracked in _pending_fact_tasks so tests can await completion.
         if not fact_store or not fact_extractor:
             return {}
         user_input = state.get("masked_input", state.get("user_input", ""))
         user_id = state.get("user_id", "")
         if not user_input or not user_id:
             return {}
-        t0 = time.time()
-        try:
-            facts = await asyncio.wait_for(fact_extractor.extract(user_input), timeout=_llm_timeout())
-            for fact in facts:
-                existing = await fact_store.search_facts(user_id, fact, top_k=3)
-                if is_duplicate_fact(fact, existing):
-                    continue
-                await fact_store.add_fact(user_id, fact)
-        except asyncio.TimeoutError:
-            logger.warning("fact extraction timed out after %ss — skipping", _llm_timeout())
-        except Exception as e:
-            logger.warning("auto fact extract failed: %s", e)
-        logger.info("extract_facts done in %.2fs", time.time() - t0)
+        task = asyncio.create_task(_safe_extract_facts(fact_extractor, fact_store, user_id, user_input))
+        _pending_fact_tasks.add(task)
+        task.add_done_callback(_pending_fact_tasks.discard)
         return {}
 
     async def build_context(state):
         t0 = time.time()
         ctx = {"user_input": state.get("masked_input", state.get("user_input", "")),
                "session_id": state.get("session_id", ""), "user_id": state.get("user_id", "")}
+        rt = _recall_timeout()
+
+        async def _bounded(coro, label):
+            try:
+                return await asyncio.wait_for(coro, timeout=rt)
+            except asyncio.TimeoutError:
+                logger.warning("%s timed out after %ss — skipping", label, rt)
+                return None
+            except Exception as e:
+                logger.warning("%s failed: %s", label, e)
+                return None
+
         # Rolling summary: if this session is long, compress the oldest batch
         # into a summary before recall so history stays compact. Best-effort.
         if summary_agent:
@@ -104,27 +138,30 @@ def build_graph(dispatcher, planner, router, security, pii, store, checkpointer=
                 from agents.summary_agent import maybe_summarize
                 s = get_settings()
                 if s.memory_summarize_enabled:
-                    await maybe_summarize(store, ctx["session_id"], ctx["user_id"], summary_agent,
-                                          threshold=s.memory_summarize_threshold,
-                                          batch=s.memory_summarize_batch)
+                    await _bounded(maybe_summarize(store, ctx["session_id"], ctx["user_id"], summary_agent,
+                                                   threshold=s.memory_summarize_threshold,
+                                                   batch=s.memory_summarize_batch), "summarize")
             except Exception as e:
                 logger.warning("summarize trigger failed: %s", e)
+
+        # Compute the query embedding ONCE and reuse for both recalls — two
+        # DashScope embedding calls per turn was the main build_context cost.
+        q_emb = None
+        if embedding is not None:
+            q_emb = await _bounded(embedding.embed(ctx["user_input"]), "query embedding")
+
         history_parts = []
-        try:
-            conv = await store.search(state["session_id"], ctx["user_input"])
-            if conv:
-                history_parts.append(format_history(conv))
-        except Exception:
-            pass
+        conv = await _bounded(store.search(ctx["session_id"], ctx["user_input"], emb=q_emb),
+                              "conversation recall")
+        if conv:
+            history_parts.append(format_history(conv))
         # Inject long-term user facts relevant to this turn so the LLM can use
         # them without an explicit "what do you remember" prompt.
         if fact_store:
-            try:
-                facts = await fact_store.search_facts(ctx["user_id"], ctx["user_input"], top_k=3)
-                if facts:
-                    history_parts.append(format_facts(facts))
-            except Exception as e:
-                logger.warning("fact recall failed: %s", e)
+            facts = await _bounded(fact_store.search_facts(ctx["user_id"], ctx["user_input"], top_k=3, emb=q_emb),
+                                   "fact recall")
+            if facts:
+                history_parts.append(format_facts(facts))
         ctx["history"] = "\n".join(p for p in history_parts if p)
         logger.info("build_context done in %.2fs", time.time() - t0)
         return {"context": ctx}

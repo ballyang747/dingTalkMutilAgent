@@ -72,8 +72,9 @@ class UserFactStore:
             "created_at": datetime.now(timezone.utc).isoformat(),
         }])
 
-    async def search_facts(self, user_id, query, top_k=5):
-        emb = await self._embedding.embed(query)
+    async def search_facts(self, user_id, query, top_k=5, emb=None):
+        if emb is None:
+            emb = await self._embedding.embed(query)
         c = self._get_client()
         safe_uid = _escape_filter_value(user_id)
         results = c.search(self.collection, [emb], filter=f'user_id == "{safe_uid}"',

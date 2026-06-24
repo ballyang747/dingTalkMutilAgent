@@ -127,7 +127,7 @@ async def build_components():
     graph = build_graph(dispatcher=dispatcher, planner=planner, router=router,
                         security=security, pii=pii, store=store, checkpointer=checkpointer,
                         fact_store=fact_store, fact_extractor=fact_extractor,
-                        summary_agent=summary_agent)
+                        summary_agent=summary_agent, embedding=embedding)
     _components = (graph, run_graph)
     return _components
 
