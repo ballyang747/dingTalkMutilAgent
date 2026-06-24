@@ -124,12 +124,14 @@
 ### 2.4 Memory Agent
 
 **当前实现**：
-- **Milvus 对话存储**：消息+向量+元数据持久化（脱敏后，MilvusClient API），写入时自动打 `importance`
-- **召回格式化**：`format_history` 角色标记 + 去重 + 按时间排序；`recall` 工具返回字符串
-- **重要性 × 时效重排**：`rerank_hits` 按 `相似度 + 0.3·importance·exp(-age/半衰期)` 重排
-- **长期事实**：`user_facts` collection（按 user_id，跨会话）；`FactExtractor` 每轮自动抽取并去重；`build_context` 注入 top-3 相关事实；显式 `store_fact`/`recall_facts` 工具
-- **滚动摘要**：会话超阈值时 `SummaryAgent` 压缩最旧批次为 `is_summary` 行并删原消息
+- **Milvus 对话存储**：消息+向量+元数据持久化（脱敏后，MilvusClient API），写入时自动打 `importance` 并 `flush()`（让标量 query 立刻可见）
+- **对话历史召回**：`recent_messages` 取最近 N 条（按 created_at 时间正序，非向量相似）→ `format_history` 角色标记 + 去重；多轮上下文由 `DomainExecutor.answer` 注入 prompt
+- **召回格式化**：`format_history` / `format_facts`；`recall` 工具返回字符串
+- **重要性 × 时效重排**：`rerank_hits` 按 `相似度 + 0.3·importance·exp(-age/半衰期)` 重排（用于向量召回路径）
+- **长期事实**：`user_facts` collection（按 user_id，跨会话）；`FactExtractor`（plain ainvoke + JSON，fire-and-forget 后台任务）每轮自动抽取并去重；`build_context` 注入 top-3 相关事实；显式 `store_fact`/`recall_facts` 工具
+- **滚动摘要**：内存计数器判定阈值，`SummaryAgent` 压缩最旧批次为 `is_summary` 行并删原消息
 - **跨会话召回**：`MilvusStore.search_by_user`（按 user_id）
+- **性能护栏**：每个 LLM 调用 / 每次召回 / 整轮 run_graph 独立超时；extract_facts 后台执行不阻塞回复
 
 **数据表（Milvus collections）**：
 - `conversations`：消息历史（含 importance / is_summary，脱敏后）

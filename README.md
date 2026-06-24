@@ -24,29 +24,31 @@
 钉钉 Stream → chat_callback → graph.ainvoke()
  ① security_filter   长度/特殊字符/注入检测
  ② pii_mask_input    正则优先 + GLiNER；JSON 跳过
- ③ store_user_msg    脱敏消息写 Milvus（自动打 importance）
- ④ extract_facts     mem0 风格：LLM 抽取可记忆事实 → 去重 → 写 user_facts
- ⑤ build_context     召回对话历史 + 注入相关长期事实；超阈值触发滚动摘要
- ⑥ reason            Router 意图分类 → action
-   ├ execute          简单任务：Dispatcher 单步执行
+ ③ store_user_msg    脱敏消息写 Milvus（自动打 importance + flush）
+ ④ extract_facts     mem0 风格：后台 fire-and-forget 抽事实 → 去重 → 写 user_facts
+ ⑤ build_context     取最近 N 条对话历史(按时间) + 注入相关长期事实；超阈值触发滚动摘要
+ ⑥ reason            Router 意图分类 (plain ainvoke + JSON) → action
+   ├ execute          简单任务：Dispatcher 单步执行（search_web 用独立超时）
    └ plan             复杂任务：Planner 产 steps → DAG (拓扑排序 + asyncio.gather)
  ⑧ synthesize_response 聚合 results → 最终回复（去重）
  ⑨ pii_mask_output   回复脱敏
  ⑩ store_assistant_msg 脱敏回复写 Milvus
- ⑪ END               回复钉钉
+ ⑪ END               回复钉钉（整轮 55s 超时兜底，保证落在钉钉 60s 窗口内）
 ```
 
 **记忆体系分层：**
 
 | 层 | 触发 | 存储 / 作用 |
 |------|------|------|
-| 对话历史召回 | 每轮自动 | `conversations` collection（按 session），top-5，角色标记 + 去重 + 按时间 |
-| 重要性 × 时效重排 | 每轮自动 | 召回按 `sim + 0.3·importance·exp(-age/半衰期)` 重排 |
-| 滚动摘要 | 会话 > 阈值 | LLM 压缩最旧一批为 `is_summary` 行并删原消息 |
-| 自动事实抽取 | 每轮自动 | `FactExtractor` 抽事实 → 去重 → 写 `user_facts` collection |
+| 对话历史 | 每轮自动 | `conversations` collection（按 session），最近 N 条按时间正序（非向量相似）|
+| 重要性 × 时效重排 | 向量召回时 | `sim + 0.3·importance·exp(-age/半衰期)`（事实/跨会话召回用）|
+| 滚动摘要 | 会话 > 阈值 | 内存计数器判定，LLM 压缩最旧一批为 `is_summary` 行并删原消息 |
+| 自动事实抽取 | 每轮后台 | `FactExtractor` (fire-and-forget) 抽事实 → 去重 → 写 `user_facts` |
 | 事实注入上下文 | 每轮自动 | top-3 相关长期事实注入 history（`[长期记忆] …`）|
 | 显式事实工具 | "记住X"/"记得我什么" | Router → STORE_FACT / RECALL_FACTS |
 | 跨会话消息召回 | — | `MilvusStore.search_by_user`（按 user_id）|
+
+> **性能/可靠性护栏**：每个 LLM 调用、每次召回、整轮 run_graph 都有独立超时（见配置）；插入后 `flush()` 保证标量 query 可见；Router/FactExtractor 用 plain ainvoke + JSON（DashScope 的 `with_structured_output` 对部分 schema 会卡 30s）。
 
 **存储分层：**
 
@@ -66,11 +68,11 @@
 ding_talk_helper/
 ├── agents/
 │   ├── graph.py              # LangGraph StateGraph (11 节点) + guardrails + checkpointer
-│   ├── router.py             # 意图分类 (structured output + fallback)
+│   ├── router.py             # 意图分类 (plain ainvoke + JSON, 容错 fallback)
 │   ├── dispatcher.py         # TOOL_MAP (14 工具) + dispatch_step
 │   ├── structured_output.py  # Pydantic: ReasonerOutput/PlannerOutput/PlanStepOutput
 │   ├── planner.py            # PlannerAgent + execute_plan (DAG)
-│   ├── fact_extractor.py     # mem0 风格自动事实抽取
+│   ├── fact_extractor.py     # mem0 风格自动事实抽取 (fire-and-forget)
 │   ├── summary_agent.py      # 滚动摘要 + maybe_summarize 触发器
 │   ├── llm.py                # ChatOpenAI + DashScope (enable_search)
 │   ├── executor/{search,repo,memory,domain}.py
@@ -81,7 +83,7 @@ ding_talk_helper/
 │       └── embedding.py
 ├── services/{pii_masker,security,oss_client}.py
 ├── dingtalk/client.py        # Stream 客户端
-├── tests/                    # 150 单元测试 + 3 集成测试（默认跳过）
+├── tests/                    # 172 单元测试 + 3 集成测试（默认跳过）
 ├── config.py / main.py
 ├── requirements.txt / pytest.ini
 └── docs/                     # 设计文档与实现计划
@@ -123,12 +125,24 @@ cp .env.example .env
 
 关键配置项见 [`.env.example`](.env.example)。PII 模型需下载 `knowledgator/gliner-pii-small-v1.0` 到 `models/gliner-pii-small-v1.0/`。若 `LANGSMITH_API_KEY` 无效，建议设 `LANGSMITH_TRACING=false` 避免 403 刷屏与额外延迟。
 
+**LLM / 性能护栏**（均可选）：
+
+| 变量 | 默认 | 作用 |
+|------|------|------|
+| `LLM_MODEL` | qwen3.6-max-preview | 分类/抽取/规划用模型 |
+| `LLM_SEARCH_MODEL` | (空=LLM_MODEL) | search_web 专用模型，建议配更快的（如 qwen-plus）|
+| `LLM_CALL_TIMEOUT_SECONDS` | 30 | 单次 LLM 调用超时（Router/FactExtractor）|
+| `TOOL_DISPATCH_TIMEOUT_SECONDS` | 40 | 工具派发超时（search_web 等慢操作）|
+| `GRAPH_RUN_TIMEOUT_SECONDS` | 55 | 整轮超时兜底（< 钉钉 60s 窗口，避免重发风暴）|
+| `MEMORY_RECALL_TIMEOUT_SECONDS` | 10 | build_context 单次召回（embedding/Milvus/摘要）超时 |
+| `CONVERSATION_HISTORY_LIMIT` | 10 | 每轮注入的最近对话消息条数 |
+
 **记忆模块开关**（均可选，默认开）：
 
 | 变量 | 默认 | 作用 |
 |------|------|------|
 | `MEMORY_FACTS_ENABLED` | true | 启用长期事实存储（user_facts collection）|
-| `MEMORY_AUTO_EXTRACT` | true | 每轮自动抽取事实（+1 LLM 调用/轮）|
+| `MEMORY_AUTO_EXTRACT` | true | 每轮后台抽取事实（fire-and-forget，不阻塞回复）|
 | `MEMORY_DECAY_HALF_LIFE_DAYS` | 7.0 | 召回时效衰减半衰期 |
 | `MEMORY_SUMMARIZE_ENABLED` | true | 启用滚动摘要 |
 | `MEMORY_SUMMARIZE_THRESHOLD` | 20 | 触发摘要的非摘要消息条数 |
@@ -155,14 +169,14 @@ python -m uvicorn main:app --reload
 
 ## 当前状态与限制
 
-- ✅ **150 个单元测试通过**（PII / Security / OSS / Milvus / Router / Dispatcher / Planner / Executors / Graph / DingTalk Client / 记忆格式化 / 事实抽取 / 摘要 / 用户事实存储）
-- ✅ **记忆模块 MVP 范围功能完整**（2026-06-24）：对话召回格式化、跨会话 user_id 召回、长期事实（自动抽取+显式工具+上下文注入）、重要性×时效重排、滚动摘要
-- ✅ **应用已验证可启动运行**（2026-06-24）：uvicorn 启动、`/health` 200、Milvus `ensure_collection` 通过、钉钉 Stream 连接成功、`AsyncSqliteSaver` checkpointer 生效
-- ✅ **依赖齐全**：`oss2`、`langgraph-checkpoint-sqlite`、`gliner`+`torch` 均已安装，无运行时降级（OSS/checkpointer/GLiNER 全部 live）
-- ⚠️ **集成测试从未真跑**：`tests/test_integration_smoke.py` 默认跳过。真实 LLM 链路（Router/Planner 结构化输出、DashScope `enable_search`、真实 Milvus/OSS/钉钉、FactExtractor/SummaryAgent）需填好 `.env` 后用 `pytest -m integration -v` 验证
-- ✅ **Milvus 多轮记忆召回已修复**：pymilvus 3.0 三处不兼容已修——`search` 传 `data=[emb]`（非裸向量）、`ensure_collection` 加 `load_collection`、Hit 结果按 `entity` 解析（非元组解包）
-- ℹ️ **记忆模块成本**：自动事实抽取每轮 +1 次 LLM 调用；滚动摘要仅在会话超阈值时 +1 次。均可通过配置关闭
-- ⚠️ **GLiNER 对中文人名检出弱**：`gliner-pii-small-v1.0`（`ettin-encoder-68m` 基座）偏英文，对"张三"这类中文人名识别率低；正则 PII 仍覆盖手机/邮箱/身份证等主要场景。改进需换中文 NER 模型或加人名词典
+- ✅ **172 个单元测试通过**（PII / Security / OSS / Milvus / Router / Dispatcher / Planner / Executors / Graph / DingTalk Client / 记忆格式化 / 事实抽取 / 摘要 / 用户事实存储 / LLM 配置）
+- ✅ **记忆模块 MVP 功能完整并经真机验证**（2026-06-24）：对话历史按时间召回、跨会话 user_id 召回、长期事实（自动抽取+显式工具+上下文注入）、重要性×时效重排、滚动摘要、多轮对话上下文（ANSWER 路径带历史）
+- ✅ **应用已验证可启动并端到端跑通**（2026-06-24）：uvicorn 启动、钉钉 Stream 连接、search_web 联网回答、多轮对话总结、长期事实存储与召回全部 live 验证
+- ✅ **pymilvus 3.0 全部适配**：`create_collection` 传显式 schema（避免 auto-schema 要 dimension）、`create_index` 用 `IndexParams`（旧 kwargs 被静默忽略）、`load_collection`、Hit 按 `entity` 解析、插入后 `flush()` 让标量 query 可见、`list_indexes` 判重避免重复建索引
+- ✅ **DashScope 适配**：Router/FactExtractor 用 plain ainvoke + JSON（`with_structured_output` 对单字段 schema 会卡 30s）；json_mode 提示词含 "json"；search_web 可配独立更快模型
+- ✅ **性能护栏**：每轮 LLM/召回/整轮都有独立超时，55s 整轮兜底保证落在钉钉 60s 回复窗口内；extract_facts fire-and-forget 不阻塞回复
+- ⚠️ **集成测试从未真跑**：`tests/test_integration_smoke.py` 默认跳过。真实 LLM/Milvus/OSS/钉钉 链路需填好 `.env` 后用 `pytest -m integration -v` 验证
+- ⚠️ **GLiNER 对中文人名检出弱**：`gliner-pii-small-v1.0` 偏英文，对"张三"这类中文人名识别率低；正则 PII 仍覆盖手机/邮箱/身份证等主要场景。改进需换中文 NER 模型或加人名词典
 - ℹ️ **基于最新 langchain 套件**：langgraph 1.x（非 0.2），checkpointer 用 `AsyncSqliteSaver`，`build_components()` 为 async；详见提交历史
 
 ## 不在 MVP 范围（后续切片）
