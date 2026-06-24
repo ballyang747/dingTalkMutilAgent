@@ -1,7 +1,6 @@
 import asyncio
 import logging
 from contextlib import asynccontextmanager
-from functools import lru_cache
 
 from fastapi import FastAPI
 
@@ -9,8 +8,19 @@ logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger(__name__)
 
 
-@lru_cache
-def build_components():
+_components = None
+
+
+async def build_components():
+    """Build (and memoize) the graph + run_graph.
+
+    Async because the LangGraph 1.x checkpointer (AsyncSqliteSaver) must be
+    started inside a running event loop. The built graph is cached for the app
+    lifetime; the underlying aiosqlite connection stays open alongside it.
+    """
+    global _components
+    if _components is not None:
+        return _components
     from config import get_settings
     from services.security import SecurityFilter
     from services.pii_masker import get_pii_masker
@@ -25,7 +35,7 @@ def build_components():
     from agents.executor.repo import RepoExecutor
     from agents.executor.memory import MemoryExecutor
     from agents.executor.domain import DomainExecutor
-    from agents.graph import build_graph, run_graph
+    from agents.graph import build_graph, run_graph, make_checkpointer
 
     s = get_settings()
     security = SecurityFilter(max_length=s.max_message_length, block_injection=s.block_injection_patterns)
@@ -43,14 +53,16 @@ def build_components():
         "domain": DomainExecutor(get_llm()),
     }
     dispatcher = Dispatcher(executors)
+    checkpointer = await make_checkpointer(s.checkpointer_db_path) if s.checkpointer_enabled else None
     graph = build_graph(dispatcher=dispatcher, planner=planner, router=router,
-                        security=security, pii=pii, store=store)
-    return graph, run_graph
+                        security=security, pii=pii, store=store, checkpointer=checkpointer)
+    _components = (graph, run_graph)
+    return _components
 
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    build_components()  # warm the cache; sync, no await
+    await build_components()  # warm the cache (async: starts the checkpointer)
     asyncio.create_task(_start_dingtalk())
     yield
 
@@ -87,7 +99,7 @@ async def _start_dingtalk():
             if not text:
                 return
             try:
-                graph, run = build_components()
+                graph, run = await build_components()
                 reply_text = await run(graph, conversation_id, user_id, text)
             except Exception as e:
                 logger.exception("run_graph failed for dingtalk message: %s", e)
@@ -104,7 +116,7 @@ async def _start_dingtalk():
 
 
 async def chat_callback(conversation_id: str, user_id: str, text: str) -> str:
-    graph, run = build_components()
+    graph, run = await build_components()
     return await run(graph, conversation_id, user_id, text)
 
 

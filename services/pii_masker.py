@@ -59,7 +59,9 @@ class PIIMasker:
     def _load_gliner(self):
         try:
             from gliner import GLiNER
-            self._gliner = GLiNER(model=self.gliner_model_path)
+            # gliner>=0.2.2 replaced GLiNER(model=...) with from_pretrained(model_id),
+            # which accepts a HuggingFace id or a local model directory.
+            self._gliner = GLiNER.from_pretrained(self.gliner_model_path)
         except Exception as e:  # 降级为纯正则
             import logging
             logging.getLogger(__name__).warning("GLiNER load failed, fallback to regex-only: %s", e)

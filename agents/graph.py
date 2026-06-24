@@ -17,7 +17,7 @@ class PlanState(TypedDict, total=False):
     response: str
 
 
-def build_graph(dispatcher, planner, router, security, pii, store):
+def build_graph(dispatcher, planner, router, security, pii, store, checkpointer=None):
     g = StateGraph(PlanState)
 
     async def security_filter(state):
@@ -150,28 +150,35 @@ def build_graph(dispatcher, planner, router, security, pii, store):
     g.add_edge("pii_mask_output", "store_assistant_msg")
     g.add_edge("store_assistant_msg", END)
 
-    compiled = _maybe_with_checkpointer(g)
+    compiled = g.compile(checkpointer=checkpointer)
     return compiled
 
 
-def _maybe_with_checkpointer(graph):
-    """Attach a SqliteSaver checkpointer when available; fall back to a plain
-    compile so unit tests invoking without a thread_id config still work."""
-    from config import get_settings
-    s = get_settings()
-    if not s.checkpointer_enabled:
-        return graph.compile()
+async def make_checkpointer(db_path):
+    """Create and start an AsyncSqliteSaver for the graph.
+
+    LangGraph 1.x split sync/async savers: the sync ``SqliteSaver`` only works
+    with ``graph.invoke``, while our nodes are async and run via ``ainvoke`` —
+    so we must use ``AsyncSqliteSaver``. Its ``aiosqlite.Connection`` must be
+    awaited to start the worker thread, which requires a running event loop;
+    hence this factory is async and called from async ``build_components``.
+    Returns ``None`` if the async sqlite deps are unavailable, so the graph
+    compiles without persistence rather than failing.
+    """
     try:
         import os
-        import sqlite3
-        from langgraph.checkpoint.sqlite import SqliteSaver
-        db_path = s.checkpointer_db_path
-        os.makedirs(os.path.dirname(db_path) or ".", exist_ok=True)
-        conn = sqlite3.connect(db_path, check_same_thread=False)
-        return graph.compile(checkpointer=SqliteSaver(conn=conn))
+
+        import aiosqlite
+        from langgraph.checkpoint.sqlite.aio import AsyncSqliteSaver
     except Exception as e:
-        logger.warning("checkpointer unavailable, compiling without one: %s", e)
-        return graph.compile()
+        logger.warning("async sqlite checkpointer unavailable: %s", e)
+        return None
+    os.makedirs(os.path.dirname(db_path) or ".", exist_ok=True)
+    conn = aiosqlite.connect(db_path)
+    await conn  # start the worker thread + open the sqlite connection
+    saver = AsyncSqliteSaver(conn=conn)
+    await saver.setup()  # create checkpoint tables
+    return saver
 
 
 async def _run_plan(plan_obj, context, dispatcher):
