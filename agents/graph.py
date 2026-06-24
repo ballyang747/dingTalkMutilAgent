@@ -20,7 +20,7 @@ class PlanState(TypedDict, total=False):
 
 
 def build_graph(dispatcher, planner, router, security, pii, store, checkpointer=None,
-                fact_store=None, fact_extractor=None):
+                fact_store=None, fact_extractor=None, summary_agent=None):
     g = StateGraph(PlanState)
 
     async def security_filter(state):
@@ -76,6 +76,19 @@ def build_graph(dispatcher, planner, router, security, pii, store, checkpointer=
     async def build_context(state):
         ctx = {"user_input": state.get("masked_input", state.get("user_input", "")),
                "session_id": state.get("session_id", ""), "user_id": state.get("user_id", "")}
+        # Rolling summary: if this session is long, compress the oldest batch
+        # into a summary before recall so history stays compact. Best-effort.
+        if summary_agent:
+            try:
+                from config import get_settings
+                from agents.summary_agent import maybe_summarize
+                s = get_settings()
+                if s.memory_summarize_enabled:
+                    await maybe_summarize(store, ctx["session_id"], ctx["user_id"], summary_agent,
+                                          threshold=s.memory_summarize_threshold,
+                                          batch=s.memory_summarize_batch)
+            except Exception as e:
+                logger.warning("summarize trigger failed: %s", e)
         history_parts = []
         try:
             conv = await store.search(state["session_id"], ctx["user_input"])

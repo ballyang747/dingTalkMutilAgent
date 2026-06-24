@@ -82,6 +82,7 @@ async def build_components():
     from agents.memory.milvus_store import MilvusStore
     from agents.memory.user_fact_store import UserFactStore
     from agents.fact_extractor import FactExtractor
+    from agents.summary_agent import SummaryAgent
     from agents.llm import get_llm, get_llm_with_search
     from agents.router import Router
     from agents.dispatcher import Dispatcher
@@ -110,6 +111,9 @@ async def build_components():
     # Auto fact extraction adds one LLM call per turn (mem0-style). Disabled
     # when facts are off or the user opts out via memory_auto_extract=False.
     fact_extractor = FactExtractor(get_llm()) if (fact_store and s.memory_auto_extract) else None
+    # Rolling summary compresses long sessions; one extra LLM call only when a
+    # session crosses the summarize threshold (not every turn).
+    summary_agent = SummaryAgent(get_llm()) if s.memory_summarize_enabled else None
     router = Router(get_llm())
     planner = PlannerAgent(get_llm())
     executors = {
@@ -122,7 +126,8 @@ async def build_components():
     checkpointer = await make_checkpointer(s.checkpointer_db_path) if s.checkpointer_enabled else None
     graph = build_graph(dispatcher=dispatcher, planner=planner, router=router,
                         security=security, pii=pii, store=store, checkpointer=checkpointer,
-                        fact_store=fact_store, fact_extractor=fact_extractor)
+                        fact_store=fact_store, fact_extractor=fact_extractor,
+                        summary_agent=summary_agent)
     _components = (graph, run_graph)
     return _components
 

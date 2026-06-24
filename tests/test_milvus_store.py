@@ -163,3 +163,58 @@ async def test_search_attaches_distance_and_id():
     res = await store.search("s1", "hello")
     assert "_distance" in res[0]
     assert "_id" in res[0]
+
+
+# --- C2: rolling summary store ops ---
+
+class QueryFakeClient(FakeClient):
+    """Adds query + delete for count/list/delete operations."""
+    def __init__(self):
+        super().__init__()
+        self.deleted = []
+        self.last_query_filter = None
+    def query(self, collection_name, filter="", output_fields=None, limit=16384, **kw):
+        self.last_query_filter = filter
+        rows = [dict(r, id=i) for i, r in enumerate(self.rows) if not r.get("is_summary")]
+        return rows
+    def delete(self, collection_name, ids=None, **kw):
+        self.deleted.extend(ids or [])
+        self.rows = [r for r in self.rows if r not in [self.rows[i] for i in (ids or [])]]
+
+
+@pytest.mark.asyncio
+async def test_count_messages_excludes_summaries():
+    store = MilvusStore(collection="c", client=QueryFakeClient(), embedding=FakeEmbed())
+    await store.add_message("s1", "u1", "user", "a")
+    await store.add_message("s1", "u1", "assistant", "b")
+    await store.add_summary("s1", "u1", "旧话题摘要")
+    assert await store.count_messages("s1") == 2
+
+
+@pytest.mark.asyncio
+async def test_list_messages_returns_oldest_first():
+    store = MilvusStore(collection="c", client=QueryFakeClient(), embedding=FakeEmbed())
+    await store.add_message("s1", "u1", "user", "first")
+    await store.add_message("s1", "u1", "user", "second")
+    rows = await store.list_messages("s1", limit=10, order="asc")
+    assert rows[0]["content"] == "first"
+    assert rows[1]["content"] == "second"
+
+
+@pytest.mark.asyncio
+async def test_add_summary_marks_is_summary():
+    store = MilvusStore(collection="c", client=QueryFakeClient(), embedding=FakeEmbed())
+    await store.add_summary("s1", "u1", "摘要内容")
+    row = store._client.rows[-1]
+    assert row["is_summary"] is True
+    assert row["content"] == "摘要内容"
+
+
+@pytest.mark.asyncio
+async def test_delete_messages_by_ids():
+    client = QueryFakeClient()
+    store = MilvusStore(collection="c", client=client, embedding=FakeEmbed())
+    await store.add_message("s1", "u1", "user", "a")
+    await store.add_message("s1", "u1", "user", "b")
+    await store.delete_messages([0, 1])
+    assert client.deleted == [0, 1]

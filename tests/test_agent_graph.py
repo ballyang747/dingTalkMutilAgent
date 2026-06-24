@@ -179,3 +179,56 @@ async def test_graph_injects_facts_into_history():
     out = await g.ainvoke({"user_input": "聊聊配色", "session_id": "s1", "user_id": "u1"},
                           config=_thread_config("s1"))
     assert "[长期记忆] 喜欢深色主题" in out["response"]
+
+
+# --- C2: rolling summary trigger in build_context ---
+
+class SummaryTriggerStore:
+    """Store stub: reports >threshold messages, returns a batch to summarize,
+    and captures add_summary/delete calls. search returns empty history."""
+    def __init__(self, count=25, batch=None):
+        self._count = count
+        self._batch = batch or [{"_id": 1, "content": "old", "role": "user"}]
+        self.summaries = []
+        self.deleted = []
+    async def add_message(self, *a, **k):
+        pass
+    async def search(self, *a, **k):
+        return []
+    async def count_messages(self, sid):
+        return self._count
+    async def list_messages(self, sid, limit=10, order="asc"):
+        return list(self._batch)[:limit]
+    async def add_summary(self, sid, uid, content):
+        self.summaries.append(content)
+    async def delete_messages(self, ids):
+        self.deleted.extend(ids or [])
+
+
+class FakeSummaryAgent:
+    async def summarize(self, msgs):
+        return "压缩摘要"
+
+
+@pytest.mark.asyncio
+async def test_graph_triggers_rolling_summary():
+    store = SummaryTriggerStore(count=25, batch=[{"_id": 1, "content": "old"}])
+    sa = FakeSummaryAgent()
+    g = build_graph(dispatcher=FakeDispatcher(), planner=FakePlanner(),
+                    router=FakeRouter(), security=NoSecurity(), pii=NoPII(), store=store,
+                    summary_agent=sa)
+    await g.ainvoke({"user_input": "继续聊", "session_id": "s1", "user_id": "u1"},
+                    config=_thread_config("s1"))
+    assert store.summaries == ["压缩摘要"]
+    assert store.deleted == [1]
+
+
+@pytest.mark.asyncio
+async def test_graph_no_summary_below_threshold():
+    store = SummaryTriggerStore(count=5)
+    g = build_graph(dispatcher=FakeDispatcher(), planner=FakePlanner(),
+                    router=FakeRouter(), security=NoSecurity(), pii=NoPII(), store=store,
+                    summary_agent=FakeSummaryAgent())
+    await g.ainvoke({"user_input": "hi", "session_id": "s1", "user_id": "u1"},
+                    config=_thread_config("s1"))
+    assert store.summaries == []

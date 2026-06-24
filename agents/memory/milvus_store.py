@@ -153,3 +153,47 @@ class MilvusStore:
         hits = _parse_hits(results)
         half_life = _decay_half_life_days()
         return rerank_hits(hits, half_life_days=half_life)[:top_k]
+
+    # --- rolling summary support (C2) ---
+
+    async def count_messages(self, session_id):
+        """Number of non-summary messages in a session (for the summary trigger)."""
+        c = self._get_client()
+        safe_sid = _escape_filter_value(session_id)
+        rows = c.query(self.collection,
+                       filter=f'session_id == "{safe_sid}" and is_summary == false',
+                       output_fields=["id"], limit=16384)
+        return len(rows)
+
+    async def list_messages(self, session_id, limit=10, order="asc"):
+        """Return up to ``limit`` non-summary messages, oldest-first by default.
+
+        pymilvus query doesn't sort reliably, so we fetch and sort client-side
+        by created_at. ``_id`` is attached so callers can delete the originals.
+        """
+        c = self._get_client()
+        safe_sid = _escape_filter_value(session_id)
+        rows = c.query(self.collection,
+                       filter=f'session_id == "{safe_sid}" and is_summary == false',
+                       output_fields=["content", "role", "created_at", "importance", "id"],
+                       limit=16384)
+        rows.sort(key=lambda r: r.get("created_at") or "", reverse=(order == "desc"))
+        out = rows[:limit]
+        for r in out:
+            r["_id"] = r.get("id")
+        return out
+
+    async def add_summary(self, session_id, user_id, content):
+        emb = await self._embedding.embed(content)
+        c = self._get_client()
+        c.insert(self.collection, [{
+            "session_id": session_id, "user_id": user_id, "role": "system",
+            "content": content, "embedding": emb, "importance": 1.0,
+            "is_summary": True, "created_at": datetime.now(timezone.utc).isoformat(),
+        }])
+
+    async def delete_messages(self, ids):
+        if not ids:
+            return
+        c = self._get_client()
+        c.delete(self.collection, ids=ids)
