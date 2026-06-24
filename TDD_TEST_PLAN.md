@@ -271,13 +271,13 @@ tests/
 ├── test_security_filter.py        # T18-T20 安全过滤 (6 tests)
 ├── test_summary_agent.py          # 滚动摘要 + maybe_summarize (9 tests)
 ├── test_user_fact_store.py        # 长期事实存储 (6 tests)
-├── test_wiki_executor.py          # Wiki ingest + query + lint (14 tests)
+├── test_wiki_executor.py          # Wiki ingest + query + lint + 文件名宽松匹配 (15 tests)
 └── test_wiki_manager.py           # WikiManager + lint + import (23 tests)
 ```
 
 **测试统计：**
 - 单元测试文件：22（+ 1 集成冒烟默认跳过）
-- 单元测试：**216 passed**，3 deselected（`pytest -q`）
+- 单元测试：**219 passed**，3 deselected（`pytest -q`）
 - 通过率：100%（单元测试）
 - 集成测试（`pytest -m integration`）需真实凭据，至今未真跑
 

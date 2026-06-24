@@ -84,7 +84,7 @@ ding_talk_helper/
 │       └── embedding.py
 ├── services/{pii_masker,security,oss_client}.py
 ├── dingtalk/client.py        # Stream 客户端
-├── tests/                    # 216 单元测试 + 3 集成测试（默认跳过）
+├── tests/                    # 219 单元测试 + 3 集成测试（默认跳过）
 ├── scripts/import_kb.py      # 批量导入现有 .md 到 OSS Wiki（无 LLM）
 ├── config.py / main.py
 ├── requirements.txt / pytest.ini
@@ -206,10 +206,12 @@ wiki 里有没有讲内存安全的
 2. 读这些页面正文 → LLM 合成回答，**用 `(页面名)` 标注来源**
 3. `log.md` 记录查询
 
+> WIKI_* 动作**直接 execute，不进 Planner**（Wiki 工具自带多步 LLM 逻辑，Planner 会乱拆步）。即使你的请求带"总结+QA"多个动作，Router 设了 `requires_planner`，仍走 `wiki_query` 一步完成。
+
 边界情况：
 - 知识库为空 → "知识库为空，先归档一些文章"
 - LLM 选不到相关页 → "未在知识库中找到相关内容"
-- LLM 返回不存在的文件名 → 自动过滤（防幻觉）
+- LLM 返回的文件名漏了日期前缀 / 用标题当文件名 → **宽松匹配**（精确→后缀→子串）仍能命中，防误判"未找到"
 
 ### 健康检查（lint）
 
@@ -308,7 +310,7 @@ vault/知识库/Wiki/
 
 ## 当前状态与限制
 
-- ✅ **216 个单元测试通过**（PII / Security / OSS / Milvus / Router / Dispatcher / Planner / Executors / Graph / DingTalk Client / 记忆格式化 / 事实抽取 / 摘要 / 用户事实存储 / LLM 配置 / Wiki）
+- ✅ **219 个单元测试通过**（PII / Security / OSS / Milvus / Router / Dispatcher / Planner / Executors / Graph / DingTalk Client / 记忆格式化 / 事实抽取 / 摘要 / 用户事实存储 / LLM 配置 / Wiki）
 - ✅ **记忆模块 MVP 功能完整并经真机验证**（2026-06-24）：对话历史按时间召回、跨会话 user_id 召回、长期事实（自动抽取+显式工具+上下文注入）、重要性×时效重排、滚动摘要、多轮对话上下文（ANSWER 路径带历史）
 - ✅ **应用已验证可启动并端到端跑通**（2026-06-24）：uvicorn 启动、钉钉 Stream 连接、search_web 联网回答、多轮对话总结、长期事实存储与召回全部 live 验证
 - ✅ **pymilvus 3.0 全部适配**：`create_collection` 传显式 schema（避免 auto-schema 要 dimension）、`create_index` 用 `IndexParams`（旧 kwargs 被静默忽略）、`load_collection`、Hit 按 `entity` 解析、插入后 `flush()` 让标量 query 可见、`list_indexes` 判重避免重复建索引

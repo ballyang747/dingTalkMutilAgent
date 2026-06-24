@@ -234,7 +234,7 @@ vault/知识库/Wiki/
 
 **开发阶段**：
 - Phase W1：ingest + update_index + append_log（基础能力）✅ 已完成（2026-06-24，深度 A：1 次 LLM 调用生成摘要页 + frontmatter；OSS 同步；Router WIKI_INGEST action）
-- Phase W2：query（基于 index 的合成回答）✅ 已完成（2026-06-24：读 index → LLM 选页 → 读正文 → LLM 合成带引用回答；2 次 LLM 调用；Router WIKI_QUERY action）
+- Phase W2：query（基于 index 的合成回答）✅ 已完成（2026-06-24：读 index → LLM 选页 → 读正文 → LLM 合成带引用回答；2 次 LLM 调用；Router WIKI_QUERY action；文件名宽松匹配 精确→后缀→子串 防 LLM 漏日期前缀；WIKI_* 直接 execute 不进 Planner）
 - Phase W3：lint（健康检查）✅ 已完成（2026-06-24：确定性结构检查——空库/frontmatter/标题/短正文/索引同步/重复标题；带修复建议；无 LLM；Router WIKI_LINT action。LLM 矛盾检测留后续）
 
 ---
