@@ -58,7 +58,7 @@ ding_talk_helper/
 │   └── memory/{milvus_store,embedding}.py
 ├── services/{pii_masker,security,oss_client}.py
 ├── dingtalk/client.py        # Stream 客户端
-├── tests/                    # 63 单元测试 + 3 集成测试（默认跳过）
+├── tests/                    # 71 单元测试 + 3 集成测试（默认跳过）
 ├── config.py / main.py
 ├── requirements.txt / pytest.ini
 └── docs/                     # 设计文档与实现计划
@@ -66,23 +66,39 @@ ding_talk_helper/
 
 ## 快速开始
 
-### 1. 安装依赖
+### 1. 创建 conda 环境（国内镜像）
+
+`repo.anaconda.com` 在国内常被墙，需配置清华 TUNA 镜像（conda 与 pip 都走）：
 
 ```bash
-python -m pip install -r requirements.txt
+# conda 镜像（写到 ~/.condarc 和 <conda 根>/.condarc 两处，根目录配置会覆盖用户配置）
+cat > ~/.condarc <<'EOF'
+channels:
+  - defaults
+show_channel_urls: true
+default_channels:
+  - https://mirrors.tuna.tsinghua.edu.cn/anaconda/pkgs/main
+  - https://mirrors.tuna.tsinghua.edu.cn/anaconda/pkgs/r
+custom_channels:
+  conda-forge: https://mirrors.tuna.tsinghua.edu.cn/anaconda/cloud
+EOF
+
+conda create -n ding_talk_helper python=3.11 -y
+conda activate ding_talk_helper
+pip install -r requirements.txt -i https://pypi.tuna.tsinghua.edu.cn/simple
 ```
 
-> `gliner` 会拉取 `torch`（体积较大）。若仅跑单元测试，可暂不装 `oss2`/`langgraph-checkpoint-sqlite`（代码均有降级回退）。
+> **SSL 修复（Windows conda 环境必做）**：conda 的 `activate.d` 会把 `SSL_CERT_FILE` 指向 `<env>/ssl/cacert.pem`，但该文件默认不存在，导致所有 HTTPS 调用（DashScope/Milvus/OSS）报 `FileNotFoundError`。修复：复制 certifi 证书到该路径——
+> `cp "$(python -c "import certifi;print(certifi.where())")" "$CONDA_PREFIX/ssl/cacert.pem"`
 
 ### 2. 配置环境变量
 
 ```bash
 cp .env.example .env
-# 填入真实凭据：DINGTALK_APP_KEY/SECRET、LLM_API_KEY、EMBEDDING_API_KEY、
-#              Milvus、OSS、(可选) VAULT_GITEE_TOKEN 等
+# 填入真实凭据：DINGTALK_APP_KEY/SECRET、LLM_API_KEY、EMBEDDING_API_KEY、Milvus、OSS
 ```
 
-关键配置项见 [`.env.example`](.env.example)。PII 模型需下载 `knowledgator/gliner-pii-small-v1.0` 到 `models/gliner-pii-small-v1.0/`。
+关键配置项见 [`.env.example`](.env.example)。PII 模型需下载 `knowledgator/gliner-pii-small-v1.0` 到 `models/gliner-pii-small-v1.0/`。若 `LANGSMITH_API_KEY` 无效，建议设 `LANGSMITH_TRACING=false` 避免 403 刷屏与额外延迟。
 
 ### 3. 运行测试
 
@@ -101,14 +117,17 @@ python -m uvicorn main:app --reload
 # 健康检查：GET http://127.0.0.1:8000/health
 ```
 
-启动时会自动：装配组件、`MilvusStore.ensure_collection()`、（凭据齐全时）启动钉钉 Stream。凭据为空或占位符时跳过 Stream，应用仍可启动。
+启动时会自动：装配组件（含 `AsyncSqliteSaver` checkpointer）、`MilvusStore.ensure_collection()`、（凭据齐全时）启动钉钉 Stream。凭据为空或占位符时跳过 Stream，应用仍可启动。控制台日志仅输出消息文字与应用告警，httpx/langsmith/pymilvus 噪音已压低。
 
 ## 当前状态与限制
 
-- ✅ **63 个单元测试通过**（PII / Security / OSS / Milvus / Router / Dispatcher / Planner / Executors / Graph）
+- ✅ **71 个单元测试通过**（PII / Security / OSS / Milvus / Router / Dispatcher / Planner / Executors / Graph / DingTalk Client）
+- ✅ **应用已验证可启动运行**（2026-06-24）：uvicorn 启动、`/health` 200、Milvus `ensure_collection` 通过、钉钉 Stream 连接成功、`AsyncSqliteSaver` checkpointer 生效
+- ✅ **依赖齐全**：`oss2`、`langgraph-checkpoint-sqlite`、`gliner`+`torch` 均已安装，无运行时降级（OSS/checkpointer/GLiNER 全部 live）
 - ⚠️ **集成测试从未真跑**：`tests/test_integration_smoke.py` 默认跳过。真实 LLM 链路（Router/Planner 结构化输出、DashScope `enable_search`、真实 Milvus/OSS/钉钉）需填好 `.env` 后用 `pytest -m integration -v` 验证
-- ⚠️ **GLiNER 在部分环境段错误**：`import gliner` 可能崩溃进程。此时 PII 自动降级为纯正则；需重装 torch/gliner 才能启用语义脱敏
-- ⚠️ **Checkpointer 依赖未装时降级**：`langgraph-checkpoint-sqlite` 未安装则图编译为无 checkpointer，多轮状态持久化失效，单轮功能不受影响
+- ⚠️ **Milvus 向量检索报 ParamError**：`build_context` 的 `store.search` 报 `search_data value [...] is illegal`（疑似向量维度与 collection 不一致），被 `except` 吞掉、`history=""`。**不影响回复**，但多轮记忆召回失效——待修
+- ⚠️ **GLiNER 对中文人名检出弱**：`gliner-pii-small-v1.0`（`ettin-encoder-68m` 基座）偏英文，对"张三"这类中文人名识别率低；正则 PII 仍覆盖手机/邮箱/身份证等主要场景。改进需换中文 NER 模型或加人名词典
+- ℹ️ **基于最新 langchain 套件**：langgraph 1.x（非 0.2），checkpointer 用 `AsyncSqliteSaver`，`build_components()` 为 async；详见 [env-quirks memory](.claude/projects) 或提交历史
 
 ## 不在 MVP 范围（后续切片）
 

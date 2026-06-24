@@ -2,6 +2,8 @@
 
 > 基于 LangGraph 的多 Agent 协作系统
 
+> **文档状态（2026-06-24）**：本文件是最初的设计 spec，含若干**未实现**的 aspirational 子系统（Wiki Manager、Rerank、知识图谱、用户画像、Memory 智能压缩/TTL 等）。实际已实现的 MVP 范围、运行方式与已知限制以 [`README.md`](README.md) 为准。下方涉及 **Vault Git 同步**的章节已过时——多端同步改由 **OSS** 承担，Git 同步已永久移除；**checkpointer** 在 langgraph 1.x 下使用 `AsyncSqliteSaver`（非同步 `SqliteSaver`）。
+
 ## 项目概述
 
 **定位**：企业级技术支持助手，通过自然语言处理技术，为用户提供智能化的技术支持服务。
@@ -113,7 +115,7 @@
 | Agent | 职责 | 能力 |
 |-------|------|------|
 | **Search Agent** | 搜索能力 | DashScope 联网搜索 (enable_search) |
-| **Repo Agent** | Obsidian 知识库 | 日程记录、TODO 管理、知识检索、**Git 同步** |
+| **Repo Agent** | Obsidian 知识库 | 日程记录、TODO 管理、知识检索、**OSS 多端同步** |
 | **Memory Agent** | 记忆管理 | 短期记忆、智能压缩、动态 TTL |
 | **Domain Expert** | 领域专家 | 沉淀的技术知识、FAQ |
 
@@ -134,9 +136,11 @@
 
 ---
 
-### 2.5 Obsidian Vault Git 同步
+### 2.5 Obsidian Vault 多端同步（OSS）
 
-**目标**：日程和知识库各自独立 Git 仓库，多设备同步，自动冲突解决
+> ⚠️ 原 "Vault Git 同步" 方案（`VaultManager` / `agents/vault.py` / Gitee 仓库）**已永久移除**。多端同步统一由阿里云 OSS 承担，不再使用 Git。下方旧的 Git 流程描述仅作历史记录。
+
+**目标**：日程和知识库 Markdown 以 OSS 为 source of truth，多设备共享，本地 `vault/` 作缓存与离线回退
 
 **配置**：
 ```env
@@ -423,14 +427,14 @@ Router (意图分类) → Dispatcher (TOOL_MAP 路由) → SearchExecutor
        ↓
 10. ⑨ store_assistant_msg — 脱敏回答写入 Milvus
        ↓
-11. ⑩ END — 返回响应给用户 (SqliteSaver 持久化 graph state)
+11. ⑩ END — 返回响应给用户 (AsyncSqliteSaver 持久化 graph state)
 ```
 
 **关键点**：
 - `main.py` 的 `chat_callback` 仅调用 `agent.graph.ainvoke()`，所有逻辑在 StateGraph 内完成
 - 原始消息**不存储**，仅存储脱敏版本
 - Agent 仅能接触脱敏后的内容
-- LangGraph checkpointer（`SqliteSaver`）按 session 持久化 graph state，支持多轮对话恢复
+- LangGraph checkpointer（`AsyncSqliteSaver`，langgraph 1.x）按 session 持久化 graph state；`run_graph` 以 `thread_id=session_id` 传入，入口节点每轮重置瞬态字段避免跨轮状态泄漏
 
 ---
 
@@ -445,8 +449,8 @@ Router (意图分类) → Dispatcher (TOOL_MAP 路由) → SearchExecutor
 | 知识库 | Obsidian | Markdown 本地笔记 |
 | 联网搜索 | DashScope enable_search | 模型内置搜索 + search_options |
 | 消息通道 | 钉钉 Stream | 企业集成 |
-| Graph 状态持久化 | langgraph-checkpoint-sqlite | SqliteSaver per-session checkpoint |
-| PII 脱敏 | GLiNER | gliner-pii-small-v1.0 |
+| Graph 状态持久化 | langgraph-checkpoint-sqlite | AsyncSqliteSaver per-session checkpoint（langgraph 1.x） |
+| PII 脱敏 | GLiNER | gliner-pii-small-v1.0（`from_pretrained`，gliner≥0.2.2） |
 
 ---
 
@@ -461,7 +465,6 @@ dingtalk-poc/
 │   ├── dispatcher.py       # 统一工具分发
 │   ├── structured_output.py # Pydantic 输出模型
 │   ├── planner.py          # 任务规划 + DAG 执行
-│   ├── vault.py            # Git 同步 (deprecated)
 │   ├── llm.py              # ChatOpenAI + DashScope
 │   ├── executor/
 │   │   ├── search.py, repo.py, memory.py, domain.py
@@ -645,8 +648,8 @@ def detect_injection(text: str) -> bool:
 - [x] PII 脱敏设计 ✅
 - [x] 注入防护设计 ✅
 - [x] Planner P1 结构化升级 ✅
-- [x] Vault Git 同步 ✅
-- [x] Milvus 向量检索 + 百炼 Rerank ✅
+- [x] Vault 多端同步 ✅（OSS，原 Git 同步已移除）
+- [ ] Milvus 向量检索 + 百炼 Rerank（Rerank 未实现；Milvus 检索存在向量维度待修问题，见 README）
 - [ ] Obsidian Vault 知识库完善
 - [ ] 用户画像自动更新
 - [ ] 跨会话知识抽取
@@ -693,8 +696,8 @@ def detect_injection(text: str) -> bool:
   - [x] 长度限制
 - [x] 输出内容脱敏（Agent 回复）
 
-### Phase 4 - Vault Git 同步 ✅
-- [x] Vault Git 同步（独立仓库 + Last-writer-wins 冲突解决）
+### Phase 4 - Vault 多端同步 ✅
+- [x] OSS 多端同步（source of truth + 本地缓存回退；原 Git 同步方案已移除）
 
 ### Phase 5 - Wiki Manager 子系统（LLM Wiki 模式）⏳
 - [ ] WikiManager 核心类（vault 读写、schema 加载、page 维护）

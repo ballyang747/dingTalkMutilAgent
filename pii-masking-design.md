@@ -97,10 +97,12 @@ StateGraph 10 节点流水线:
 
 ### GLiNER 配置
 
-- **模型**: `knowledgator/gliner-pii-small-v1.0`
+- **模型**: `knowledgator/gliner-pii-small-v1.0`（基座 `jhu-clsp/ettin-encoder-68m`，偏英文语料）
+- **加载 API**: `GLiNER.from_pretrained(model_path)`（gliner ≥ 0.2.2 移除了旧 `GLiNER(model=...)` 构造方式）
 - **阈值**: `threshold=0.25`
 - **标签**: `name`, `first name`, `last name`, `location address`, `address`
 - **标签映射**: `name/first name/last name → person`, `location address/address → address`
+- **已知局限**: 模型偏英文，对中文人名（如"张三"）检出率低；中文场景下 PII 主要依赖正则层（手机/邮箱/身份证/银行卡等），GLiNER 仅作语义补充
 
 ## 5. 脱敏替换策略
 
@@ -120,7 +122,7 @@ StateGraph 10 节点流水线:
 ## 6. 文件结构
 
 ```
-dingtalk-poc/
+ding_talk_helper/
 ├── models/
 │   └── gliner-pii-small-v1.0/    # GLiNER 模型文件
 ├── services/

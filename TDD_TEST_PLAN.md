@@ -1,5 +1,7 @@
 # dingtalk-poc TDD 测试计划
 
+> **文档状态（2026-06-24）**：本文件是最初的 TDD 规划，含若干**未实现**的模块（VaultManager/Git 同步已移除、RecallOptimizer/SuggestionEngine/MemoryVisualizer/知识图谱等尚未实现）。下方的测试文件列表与统计已校准为**实际仓库**状态。实际已实现范围以 [`README.md`](README.md) 为准。
+
 ## 项目功能覆盖概览
 
 | 模块 | 功能点 | 测试状态 | 优先级 |
@@ -13,7 +15,7 @@
 | **Security Filter** | 注入检测、字符过滤 | ✅ 完成 | P0 |
 | **Tool Guardrails** | 异常包装 + 输出截断 + PII检查 | ✅ 完成 | P1 |
 | **OSS Client** | 文件上传下载、对象管理 | ✅ 完成 | P1 |
-| **VaultManager** | Git同步、提交推送 | ✅ 完成 | P1 |
+| **VaultManager** | ~~Git同步、提交推送~~ | ❌ 已移除（改用 OSS） | - |
 | **MemoryExecutor** | 记忆管理 | ✅ 完成 | P2 |
 | **SearchExecutor** | 网络搜索 | ✅ 完成 | P2 |
 | **DomainExecutor** | 领域专家 | ✅ 完成 | P2 |
@@ -216,14 +218,9 @@ T25: list_objects() 对象列表
 
 ---
 
-## T26-T29: VaultManager 测试
+## T26-T29: VaultManager 测试（已移除）
 
-```
-T26: ensure_initialized() 初始化
-T27: sync_before_write() 写前同步
-T28: commit_and_push() 提交推送
-T29: force_pull() 强制拉取
-```
+> VaultManager / Git 同步方案已永久移除，多端同步改由 OSS 承担。本组测试不再适用。
 
 ---
 
@@ -249,54 +246,34 @@ T32-02: 空输入 → 通用回复
 
 ---
 
-## 测试文件列表
+## 测试文件列表（实际仓库，2026-06-24）
 
 ```
 tests/
-├── test_agent_graph.py              # T04 Graph 端到端 (47 tests) ✅
-├── test_planner.py                 # T01-T03 Planner + Dispatcher (21 tests) ✅
-├── test_planner_execute.py         # T03 Planner 执行 (15 tests) ✅
-├── test_planner_execute_action.py  # T03 execute_action (5 tests) ✅
-├── test_reasoner.py                # T01 Router 意图分类 (8 tests) ✅
-├── test_context_builder.py         # T01 上下文构建 (7 tests) ✅
-├── test_context_builder_long_term.py # T01 长期记忆 (2 tests) ✅
-├── test_repo_executor.py           # T06-T13 日程/TODO/知识库
-├── test_query_todo.py              # T08 query_todo
-├── test_pii_masker.py              # T14-T17 PII检测脱敏
-├── test_security_filter.py         # T18-T20 安全过滤
-├── test_oss_client.py              # T21-T25 OSS客户端
-├── test_vault_manager.py           # T26-T29 Git同步
-├── test_search_executor.py         # T30 搜索执行器
-├── test_memory_executor.py         # T31 记忆执行器
-├── test_domain_executor.py         # T32 领域专家
-├── test_llm.py                     # LLM Agent 配置 (2 tests) ✅
-├── test_services.py                # PII/Security 服务路径
-├── test_recall_optimizer.py        # RecallOptimizer 多路召回
-├── test_suggestion_engine.py       # SuggestionEngine 主动建议
-├── test_memory_visualizer.py       # MemoryVisualizer 卡片
-├── test_dingtalk_client_lifecycle.py # DingTalk 客户端生命周期
-├── test_memory.py                  # Memory 核心操作
-├── test_memory_datetime_utc.py     # UTC 日期处理
-├── test_memory_long_term.py        # 长期记忆 (知识图谱)
-├── test_milvus_escape.py           # Milvus 字符串转义
-├── test_milvus_store.py            # MilvusStore 直接测试
-├── test_oss_get_object_async.py    # 异步 OSS 读取
-├── test_pii_masker_lru.py          # PII masker LRU 缓存
-├── test_reasoner_integration.py    # Router 集成测试
-├── test_repo_match_semantics.py    # Repo 匹配语义
-├── test_repo_oss_empty.py          # OSS 空内容处理
-├── test_search_knowledge_nonblocking.py # 非阻塞知识搜索
-├── test_security_chinese.py        # 中文注入模式
-├── test_todo_short_content.py      # 短内容 TODO 边界
-├── test_tool_registry.py           # ❌ 已删除 (被 Dispatcher 替代)
-└── test_action_router.py           # ❌ 已删除 (被 Dispatcher 替代)
+├── test_agent_graph.py            # T04 Graph 端到端 (4 tests)
+├── test_dingtalk_client.py        # DingTalk Stream 客户端 (5 tests)
+├── test_dispatcher.py             # T02 Dispatcher 工具分发 (4 tests)
+├── test_domain_executor.py        # T32 领域专家 (3 tests)
+├── test_embedding.py              # Embedding 服务 (2 tests)
+├── test_integration_smoke.py      # 集成冒烟（默认跳过，3 tests）
+├── test_llm.py                    # LLM 配置 (3 tests)
+├── test_memory_executor.py        # T31 记忆执行器 (3 tests)
+├── test_milvus_store.py           # MilvusStore (2 tests)
+├── test_oss_client.py             # T21-T25 OSS 客户端 (5 tests)
+├── test_pii_masker.py             # T14-T17 PII 检测脱敏 (9 tests)
+├── test_pii_masker_gliner.py      # GLiNER live（integration，1 test）
+├── test_planner.py                # T03 Planner + DAG (4 tests)
+├── test_repo_executor.py          # T06-T13 日程/TODO/知识库 (13 tests)
+├── test_router.py                 # T01 Router 意图分类 (3 tests)
+├── test_search_executor.py        # T30 搜索执行器 (4 tests)
+└── test_security_filter.py        # T18-T20 安全过滤 (6 tests)
 ```
 
 **测试统计：**
-- 总测试文件：36 (含 2 个已删除)
-- 核心测试 (Graph/Router/Dispatcher/Planner/Reasoner): 109 tests ✅
-- 注意：部分测试文件存在 GLiNER import 前置依赖问题 (test_memory.py, test_milvus_store.py 等)
-- 通过率：100% (核心测试)
+- 单元测试文件：16（+ 1 集成冒烟默认跳过）
+- 单元测试：**71 passed**，3 deselected（`pytest -q`）
+- 通过率：100%（单元测试）
+- 集成测试（`pytest -m integration`）需真实凭据，至今未真跑
 
 ---
 
@@ -323,5 +300,5 @@ tests/
 
 ---
 
-*文档版本：v2.0*
-*更新日期：2026-06-23*
+*文档版本：v2.1*
+*更新日期：2026-06-24*

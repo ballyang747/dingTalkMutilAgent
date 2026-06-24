@@ -121,7 +121,7 @@ context["date"]
    - 输出长度截断
    - PII 再检查
    - 错误统一包装
-5. ✅ ~~添加 LangGraph checkpointer~~ (已完成 2026-06-23，`SqliteSaver` + `agents/graph.py`)
+5. ✅ ~~添加 LangGraph checkpointer~~ (已完成 2026-06-23，`SqliteSaver` + `agents/graph.py`；**2026-06-24 升级 langgraph 1.x 后改用 `AsyncSqliteSaver`**，见 `agents/graph.py:make_checkpointer`；入口节点每轮重置瞬态字段避免跨轮 response 泄漏)
 
 ## 验证命令
 
@@ -174,7 +174,8 @@ security_filter → pii_mask_input → store_user_msg → build_context
 
 ### LangGraph Checkpointer
 
-- `SqliteSaver` 持久化 graph state per `thread_id=session_id`
+- `AsyncSqliteSaver` 持久化 graph state per `thread_id=session_id`（langgraph 1.x；同步 `SqliteSaver` 不支持 `ainvoke`）
+- 入口节点 `security_filter` 每轮重置 `response/action/results/context/masked_input`，避免 checkpointer 恢复的上一轮 `response` 触发短路、导致后续每轮复述首轮回复
 - 配置: `CHECKPOINTER_ENABLED`, `CHECKPOINTER_DB_PATH`
 
 ### PlannerAgent 变化
