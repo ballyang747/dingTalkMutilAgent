@@ -21,10 +21,19 @@ def build_graph(dispatcher, planner, router, security, pii, store, checkpointer=
     g = StateGraph(PlanState)
 
     async def security_filter(state):
+        # Reset per-turn transient fields. With a checkpointer attached, the
+        # previous turn's `response`/`action`/`results`/`context` are restored
+        # into state at the start of this invocation; the downstream nodes'
+        # `if state.get("response"): return {}` short-circuits would otherwise
+        # echo the old reply forever. Clearing them here makes each turn run
+        # from a clean slate (multi-turn memory comes from Milvus, not the
+        # checkpoint).
+        reset = {"response": None, "masked_input": None, "action": None,
+                 "results": None, "context": None}
         r = security.check(state.get("user_input", ""))
         if not r.passed:
-            return {"response": f"消息被拒绝: {r.reason}"}
-        return {"user_input": r.cleaned}
+            return {**reset, "response": f"消息被拒绝: {r.reason}"}
+        return {**reset, "user_input": r.cleaned}
 
     async def pii_mask_input(state):
         if "response" in state and state.get("response"):

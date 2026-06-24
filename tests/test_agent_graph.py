@@ -92,3 +92,32 @@ async def test_graph_synthesize_keeps_both_same_tool_steps():
     # deduped: each appears exactly once
     assert out["response"].count("result:s1") == 1
     assert out["response"].count("result:s2") == 1
+
+
+@pytest.mark.asyncio
+async def test_graph_does_not_leak_prior_turn_response(tmp_path):
+    """With a checkpointer attached, a second turn on the same thread must NOT
+    short-circuit on the previous turn's ``response`` (which the checkpointer
+    restores into state). Regression for the bug where every turn after the
+    first echoed the first turn's reply."""
+    from agents.graph import make_checkpointer
+
+    class InputEchoDispatcher:
+        async def dispatch_step(self, tool, ctx):
+            return f"result:{ctx.get('user_input', '')}"
+
+    class SearchRouter:
+        async def classify(self, text, ctx):
+            from agents.structured_output import ReasonerOutput
+            return ReasonerOutput(action="SEARCH_WEB", intent="web_search")
+
+    checkpointer = await make_checkpointer(str(tmp_path / "cp.sqlite"))
+    g = build_graph(dispatcher=InputEchoDispatcher(), planner=FakePlanner(),
+                    router=SearchRouter(), security=NoSecurity(), pii=NoPII(), store=NoStore(),
+                    checkpointer=checkpointer)
+    cfg = {"configurable": {"thread_id": "t1"}}
+    out1 = await g.ainvoke({"user_input": "你好", "session_id": "t1", "user_id": "u1"}, config=cfg)
+    assert "result:你好" in out1["response"]
+    out2 = await g.ainvoke({"user_input": "天气", "session_id": "t1", "user_id": "u1"}, config=cfg)
+    assert "result:天气" in out2["response"], f"leaked prior turn: {out2['response']!r}"
+    assert "result:你好" not in out2["response"]
