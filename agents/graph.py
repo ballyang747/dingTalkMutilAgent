@@ -213,6 +213,11 @@ def build_graph(dispatcher, planner, router, security, pii, store, checkpointer=
             return "synthesize"
         action = state.get("action", "ANSWER")
         if action == "PLAN" or state["context"].get("requires_planner"):
+            # Wiki actions carry their own multi-step LLM logic (ingest/query/
+            # lint) and must NOT go through the Planner — the Planner generates
+            # junk steps (writes, empty-text embedding calls) for them.
+            if action in ("WIKI_INGEST", "WIKI_QUERY", "WIKI_LINT"):
+                return "execute"
             return "plan"
         return "execute"
 

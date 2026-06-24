@@ -316,3 +316,63 @@ async def test_graph_extract_facts_runs_in_background():
     assert fact_store.added == []  # background still running
     await _drain_fact_tasks()
     assert fact_store.added and fact_store.added[0][1] == "喜欢 python"
+
+
+# --- Wiki actions bypass the Planner (own multi-step logic) ---
+
+@pytest.mark.asyncio
+async def test_wiki_query_routes_to_execute_even_if_planner_requested():
+    """WIKI_QUERY has its own select+synthesize logic; even if the Router sets
+    requires_planner, it must direct-execute, not go through the Planner (which
+    generates junk steps + empty-text embedding calls)."""
+    from agents.structured_output import ReasonerOutput
+
+    class PlannerRequestingRouter:
+        async def classify(self, text, ctx):
+            return ReasonerOutput(action="WIKI_QUERY", intent="wiki", requires_planner=True)
+
+    class TrackingPlanner:
+        called = False
+        async def plan(self, text, ctx):
+            TrackingPlanner.called = True
+            from agents.structured_output import PlannerOutput
+            return PlannerOutput(steps=[])
+
+    class ToolRecordingDispatcher:
+        def __init__(self):
+            self.tools = []
+            self.has_tool = lambda x: True
+        async def dispatch_step(self, tool, ctx):
+            self.tools.append(tool)
+            return f"result:{tool}"
+
+    dispatcher = ToolRecordingDispatcher()
+    g = build_graph(dispatcher=dispatcher, planner=TrackingPlanner(),
+                    router=PlannerRequestingRouter(), security=NoSecurity(), pii=NoPII(), store=NoStore())
+    await g.ainvoke({"user_input": "查wiki: x", "session_id": "s1", "user_id": "u1"},
+                    config=_thread_config("s1"))
+    assert TrackingPlanner.called is False          # did NOT plan
+    assert dispatcher.tools == ["wiki_query"]       # direct-executed the tool
+
+
+@pytest.mark.asyncio
+async def test_plan_action_still_routes_to_plan():
+    """A genuine PLAN action still goes to the planner (only WIKI_* bypass)."""
+    from agents.structured_output import ReasonerOutput
+
+    class PlanRouter:
+        async def classify(self, text, ctx):
+            return ReasonerOutput(action="PLAN", intent="multi", requires_planner=True)
+
+    class TouchedPlanner:
+        called = False
+        async def plan(self, text, ctx):
+            TouchedPlanner.called = True
+            from agents.structured_output import PlannerOutput
+            return PlannerOutput(steps=[])
+
+    g = build_graph(dispatcher=FakeDispatcher(), planner=TouchedPlanner(),
+                    router=PlanRouter(), security=NoSecurity(), pii=NoPII(), store=NoStore())
+    await g.ainvoke({"user_input": "复杂任务", "session_id": "s1", "user_id": "u1"},
+                    config=_thread_config("s1"))
+    assert TouchedPlanner.called is True
