@@ -5,6 +5,12 @@ LLM which returns zero or more concise facts (preferences, background,
 skills, identity, long-term goals). The graph then dedupes them against
 existing user facts and stores the new ones — so the bot builds up long-term
 memory without the user having to say "记住…".
+
+Implementation note: we deliberately do NOT use ``with_structured_output``.
+DashScope's function-calling hangs on FactExtraction's single-list-field
+schema (it never returns a tool call), which wasted the full 30s per-call
+timeout every turn. A plain ``ainvoke`` + JSON parse is reliable here — the
+``FactExtraction`` schema is kept only to document the expected JSON shape.
 """
 import json
 import logging
@@ -15,6 +21,8 @@ logger = logging.getLogger(__name__)
 
 
 class FactExtraction(BaseModel):
+    """Expected JSON shape returned by the LLM (documentation only — we parse
+    the raw text, not via with_structured_output)."""
     facts: list[str] = Field(default_factory=list,
                              description="值得长期记忆的事实；无则空列表")
 
@@ -25,24 +33,7 @@ SYSTEM_PROMPT = """你从用户消息中抽取值得长期记忆的事实（用�
 - 每条事实用简短陈述句，省略主语（如"喜欢用 python""角色是後端工程師""团队用飞书"）。
 - 不要包含"用户说""他""记住"等前缀。
 - 没有可记忆的事实时返回空列表。
-以 JSON 格式输出结构化结果。"""
-
-
-def _coerce_facts(result) -> list[str]:
-    """Normalize whatever the LLM returned into a clean list of fact strings.
-
-    Tolerates: FactExtraction object, a bare list (DashScope sometimes returns
-    the inner array for a single-field schema), or a dict with a ``facts`` key.
-    """
-    if isinstance(result, FactExtraction):
-        raw = result.facts
-    elif isinstance(result, list):
-        raw = result
-    elif isinstance(result, dict):
-        raw = result.get("facts", [])
-    else:
-        raw = []
-    return [str(f).strip() for f in raw if f and str(f).strip()]
+以 JSON 格式输出，形如 {"facts": ["..."]} 或直接 ["..."]。"""
 
 
 def _parse_json_facts(text: str) -> list[str]:
@@ -90,25 +81,13 @@ class FactExtractor:
         if not user_input or not user_input.strip():
             return []
         messages = [("system", SYSTEM_PROMPT), ("human", user_input)]
-        llm = self._get_llm()
         try:
-            bound = llm.with_structured_output(FactExtraction)
-            result = await bound.ainvoke(messages)
-            # Some providers return a bare list for a single-field schema.
-            return _coerce_facts(result)
-        except Exception as e:
-            # with_structured_output raises when the model returns something the
-            # parser can't validate (e.g. DashScope's bare list for a
-            # single-field schema). This is expected for some providers, so
-            # fall back to a plain ainvoke + JSON parse at debug level — only
-            # warn if the fallback also fails.
-            logger.debug("fact extraction structured failed, trying JSON fallback: %s", e)
-        try:
-            resp = await llm.ainvoke(messages)
+            resp = await self._get_llm().ainvoke(messages)
             text = getattr(resp, "content", str(resp))
+            # Some providers return content as a list of parts; join them.
             if isinstance(text, list):
                 text = " ".join(str(x) for x in text)
             return _parse_json_facts(text)
         except Exception as e:
-            logger.warning("fact extraction fallback failed: %s", e)
+            logger.warning("fact extraction failed: %s", e)
             return []
