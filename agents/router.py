@@ -12,7 +12,9 @@ SEARCH_KNOWLEDGE (查知识库),
 STORE_FACT (用户要求记住某事/偏好/背景，如"记住我喜欢…") ,
 RECALL_FACTS (用户问你还记得我什么/我的偏好/关于我的事),
 ANSWER (普通问答), PLAN (需多步规划)。
-以 JSON 格式输出结构化结果。"""
+以 JSON 格式输出，形如 {"action": "...", "intent": "...", "requires_planner": false, "reasoning": "..."}。"""
+
+_KNOWN_FIELDS = ("action", "intent", "requires_planner", "reasoning")
 
 
 class Router:
@@ -27,27 +29,43 @@ class Router:
         return self._llm
 
     async def classify(self, user_input: str, context: dict) -> ReasonerOutput:
+        """Classify intent via a plain ainvoke + JSON parse.
+
+        We deliberately avoid ``with_structured_output``: on DashScope it's
+        much slower for this schema (function-calling overhead measured at
+        ~20s vs ~10s for a plain call), which ate a third of the DingTalk
+        reply window every turn. The prompt asks for JSON and we parse it
+        tolerantly; on any failure we fall back to ANSWER.
+        """
         history = context.get("history", "")
         messages = [("system", SYSTEM_PROMPT), ("human", f"历史:\n{history}\n用户:{user_input}")]
         try:
-            bound = self._get_llm().with_structured_output(ReasonerOutput)
-            result = await bound.ainvoke(messages)
-            if isinstance(result, ReasonerOutput):
-                return result
-            if isinstance(result, dict):
-                return ReasonerOutput(**result)
-            return self._json_fallback(str(result))
+            resp = await self._get_llm().ainvoke(messages)
+            text = getattr(resp, "content", str(resp))
+            if isinstance(text, list):
+                text = " ".join(str(x) for x in text)
+            out = self._json_fallback(text)
+            if out is not None:
+                return out
         except Exception as e:
-            logger.warning("router structured failed: %s", e)
-            return ReasonerOutput(action="ANSWER", intent="general_chat", reasoning="fallback")
+            logger.warning("router classify failed: %s", e)
+        return ReasonerOutput(action="ANSWER", intent="general_chat", reasoning="fallback")
 
     @staticmethod
-    def _json_fallback(text: str) -> ReasonerOutput:
+    def _json_fallback(text: str):
+        """Parse the first {...} block in text into a ReasonerOutput.
+
+        Tolerant of extra/missing fields (only known fields are kept). Returns
+        None if no JSON found, so the caller can apply its own default.
+        """
         try:
             start = text.find("{")
             end = text.rfind("}")
             if start >= 0 and end > start:
-                return ReasonerOutput(**json.loads(text[start:end+1]))
+                obj = json.loads(text[start:end + 1])
+                if isinstance(obj, dict):
+                    known = {k: obj[k] for k in _KNOWN_FIELDS if k in obj}
+                    return ReasonerOutput(**known)
         except Exception:
             pass
-        return ReasonerOutput(action="ANSWER", intent="general_chat")
+        return None

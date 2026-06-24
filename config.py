@@ -68,6 +68,10 @@ class Settings(BaseSettings):
     # Tool-dispatch timeout (seconds) — for execute (e.g. search_web), which
     # is legitimately slower than a classification call (web search + synth).
     tool_dispatch_timeout_seconds: float = 40.0
+    # Whole-turn timeout (seconds). Caps the total so a reply always lands
+    # within DingTalk's ~60s window (else DingTalk retransmits and the late
+    # reply is dropped). Default 55 leaves a small margin.
+    graph_run_timeout_seconds: float = 55.0
     # Per-recall-op timeout in build_context (embedding/Milvus/summarize).
     # Smaller than the LLM timeout so a slow embedding degrades to empty
     # history instead of blowing the turn budget.

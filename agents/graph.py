@@ -343,16 +343,26 @@ async def _run_plan(plan_obj, context, dispatcher):
 
 
 async def run_graph(graph, session_id, user_id, text):
-    """Run one turn. Wrapped in a timeout so a hung node (LLM provider stall)
-    can't hold the per-conversation lock forever — the caller gets an error
-    reply instead of silence + DingTalk retransmit storms.
+    """Run one turn. Wrapped in a timeout so a hung/slow node can't hold the
+    per-conversation lock past DingTalk's ~60s reply window — the caller gets
+    an error reply instead of silence + retransmit storms.
     """
     config = {"configurable": {"thread_id": session_id}}
     payload = {"user_input": text, "session_id": session_id, "user_id": user_id}
     try:
-        timeout = _llm_timeout() * 3  # allow a few LLM calls per turn
+        timeout = _graph_run_timeout()
         state = await asyncio.wait_for(graph.ainvoke(payload, config=config), timeout=timeout)
     except asyncio.TimeoutError:
-        logger.warning("graph run timed out after %ss for session %s", _llm_timeout() * 3, session_id)
+        logger.warning("graph run timed out after %ss for session %s", _graph_run_timeout(), session_id)
         return "处理超时，请稍后重试"
     return state.get("response", "")
+
+
+def _graph_run_timeout() -> float:
+    """Whole-turn budget. Defaults below DingTalk's ~60s reply window so a
+    reply always lands (even an error reply) instead of being dropped."""
+    try:
+        from config import get_settings
+        return float(get_settings().graph_run_timeout_seconds)
+    except Exception:
+        return 55.0

@@ -258,7 +258,7 @@ async def test_run_graph_returns_timeout_message_on_hang(monkeypatch):
     import asyncio
     import agents.graph as gmod
     from agents.graph import run_graph
-    monkeypatch.setattr(gmod, "_llm_timeout", lambda: 0.05)
+    monkeypatch.setattr(gmod, "_graph_run_timeout", lambda: 0.05)
 
     class HangingGraph:
         async def ainvoke(self, payload, config=None):
