@@ -15,6 +15,8 @@ class Dispatcher:
         "delete_note": ("repo", "delete_note"),
         "recall": ("memory", "recall"),
         "store": ("memory", "store"),
+        "store_fact": ("memory", "store_fact"),
+        "recall_facts": ("memory", "recall_facts"),
         "answer": ("domain", "answer"),
     }
 

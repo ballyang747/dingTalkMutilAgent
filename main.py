@@ -80,6 +80,7 @@ async def build_components():
     from services.oss_client import OSSClient
     from agents.memory.embedding import EmbeddingService
     from agents.memory.milvus_store import MilvusStore
+    from agents.memory.user_fact_store import UserFactStore
     from agents.llm import get_llm, get_llm_with_search
     from agents.router import Router
     from agents.dispatcher import Dispatcher
@@ -97,12 +98,20 @@ async def build_components():
     embedding = EmbeddingService(s.embedding_api_key, s.embedding_api_base, s.embedding_model, s.embedding_dim)
     store = MilvusStore(s.milvus_collection_conversations, s.embedding_dim, embedding=embedding)
     store.ensure_collection()
+    fact_store = None
+    if s.memory_facts_enabled:
+        fact_store = UserFactStore(s.milvus_collection_facts, s.embedding_dim, embedding=embedding)
+        try:
+            fact_store.ensure_collection()
+        except Exception as e:
+            logger.warning("fact store init failed (long-term memory disabled): %s", e)
+            fact_store = None
     router = Router(get_llm())
     planner = PlannerAgent(get_llm())
     executors = {
         "search": SearchExecutor(get_llm_with_search()),
         "repo": RepoExecutor(s.obsidian_vault_path, oss=oss, schedule_folder=s.obsidian_schedule_folder),
-        "memory": MemoryExecutor(store),
+        "memory": MemoryExecutor(store, fact_store=fact_store),
         "domain": DomainExecutor(get_llm()),
     }
     dispatcher = Dispatcher(executors)

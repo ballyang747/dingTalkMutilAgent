@@ -20,6 +20,22 @@ def _escape_filter_value(value: str) -> str:
     return str(value).replace("\\", "\\\\").replace('"', '\\"')
 
 
+def _parse_hits(results) -> list:
+    """Normalize pymilvus search results into a list of field dicts.
+
+    pymilvus 3.0 MilvusClient.search yields Hit dicts with an 'entity' key;
+    older/fake clients yield (id, dist, fields) tuples. Shared by every store.
+    """
+    out = []
+    for r in results:
+        for hit in r:
+            if isinstance(hit, tuple):
+                out.append(hit[2])
+            else:
+                out.append(hit.get("entity", hit))
+    return out
+
+
 class MilvusStore:
     def __init__(self, collection: str, dim: int = 1536, client=None, embedding=None):
         self.collection = collection
@@ -82,21 +98,26 @@ class MilvusStore:
         }])
 
     async def search(self, session_id, query, top_k=5):
+        """Recall within a single conversation (session-scoped)."""
+        safe_sid = _escape_filter_value(session_id)
+        return await self._search(filter=f'session_id == "{safe_sid}"',
+                                  query=query, top_k=top_k)
+
+    async def search_by_user(self, user_id, query, top_k=5):
+        """Long-term recall across all of a user's conversations (user-scoped).
+
+        Used for cross-session memory: "what has this user told me before",
+        independent of which DingTalk conversation it happened in.
+        """
+        safe_uid = _escape_filter_value(user_id)
+        return await self._search(filter=f'user_id == "{safe_uid}"',
+                                  query=query, top_k=top_k)
+
+    async def _search(self, filter, query, top_k):
         emb = await self._embedding.embed(query)
         c = self._get_client()
-        safe_sid = _escape_filter_value(session_id)
         # pymilvus 3.0 MilvusClient.search requires `data` as a list of vectors
         # (data=[emb]); a bare vector raises ParamError "search_data value [...] is illegal".
-        results = c.search(self.collection, [emb], filter=f'session_id == "{safe_sid}"',
+        results = c.search(self.collection, [emb], filter=filter,
                            limit=top_k, output_fields=["content", "role", "created_at"])
-        out = []
-        for r in results:
-            for hit in r:
-                # pymilvus 3.0 MilvusClient.search yields Hit dicts with an
-                # 'entity' key; older/fake clients yield (id, dist, fields) tuples.
-                if isinstance(hit, tuple):
-                    fields = hit[2]
-                else:
-                    fields = hit.get("entity", hit)
-                out.append(fields)
-        return out
+        return _parse_hits(results)

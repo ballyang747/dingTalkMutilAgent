@@ -29,6 +29,8 @@ class Settings(BaseSettings):
     milvus_password: str = "milvus"
     milvus_collection_conversations: str = "conversations"
     milvus_collection_knowledge: str = "knowledge"
+    milvus_collection_facts: str = "user_facts"
+    memory_facts_enabled: bool = True
 
     # Obsidian / Vault
     obsidian_vault_path: str = "./vault"
