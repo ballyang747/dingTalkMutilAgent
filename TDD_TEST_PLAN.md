@@ -275,7 +275,7 @@ tests/
 
 **测试统计：**
 - 单元测试文件：20（+ 1 集成冒烟默认跳过）
-- 单元测试：**172 passed**，3 deselected（`pytest -q`）
+- 单元测试：**198 passed**，3 deselected（`pytest -q`）
 - 通过率：100%（单元测试）
 - 集成测试（`pytest -m integration`）需真实凭据，至今未真跑
 

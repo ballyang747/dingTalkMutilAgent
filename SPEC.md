@@ -173,7 +173,7 @@ KNOWLEDGE_REMOTE_URL=https://gitee.com/ballyang/dingtalk-knowledge.git  # 知识
 
 ---
 
-### 2.6 Wiki Manager 子系统（LLM Wiki 模式）**W1 已实现 / W2-W3 待开发**
+### 2.6 Wiki Manager 子系统（LLM Wiki 模式）**W1-W2 已实现 / W3 待开发**
 
 **定位**：独立于 RepoExecutor 的知识积累子系统，采用 LLM Wiki 模式——LLM 增量构建和维护一个持久化、互相链接的 Wiki 页面网络。
 
@@ -232,7 +232,7 @@ vault/知识库/Wiki/
 
 **开发阶段**：
 - Phase W1：ingest + update_index + append_log（基础能力）✅ 已完成（2026-06-24，深度 A：1 次 LLM 调用生成摘要页 + frontmatter；OSS 同步；Router WIKI_INGEST action）
-- Phase W2：query（基于 index 的合成回答）⏳
+- Phase W2：query（基于 index 的合成回答）✅ 已完成（2026-06-24：读 index → LLM 选页 → 读正文 → LLM 合成带引用回答；2 次 LLM 调用；Router WIKI_QUERY action）
 - Phase W3：lint（健康检查）⏳
 
 ---

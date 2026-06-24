@@ -17,7 +17,7 @@
 - **PII 双向脱敏**：正则 21 类实体 + GLiNER 语义补充（人名/地址），输入与输出均脱敏，原始内容不落库
 - **安全过滤**：长度限制、提示词注入检测、控制字符过滤
 - **多 Agent 协作**：Router 意图分类 → Dispatcher 工具路由 → Planner DAG 并行执行
-- **Wiki 知识库归档**：粘贴文章 → LLM 消化成结构化摘要页（frontmatter + 概述 + 关键点）→ 写入 `vault/知识库/Wiki/` 并同步 OSS
+- **Wiki 知识库**：粘贴文章 → LLM 消化成结构化摘要页（frontmatter + 概述 + 关键点）→ 写入 `vault/知识库/Wiki/` 并同步 OSS；可基于已归档内容 LLM 合成回答（带引用）
 
 ## 架构
 
@@ -84,7 +84,7 @@ ding_talk_helper/
 │       └── embedding.py
 ├── services/{pii_masker,security,oss_client}.py
 ├── dingtalk/client.py        # Stream 客户端
-├── tests/                    # 172 单元测试 + 3 集成测试（默认跳过）
+├── tests/                    # 198 单元测试 + 3 集成测试（默认跳过）
 ├── config.py / main.py
 ├── requirements.txt / pytest.ini
 └── docs/                     # 设计文档与实现计划
@@ -170,9 +170,9 @@ python -m uvicorn main:app --reload
 
 ## Wiki 知识库使用
 
-Wiki 是 LLM Wiki 模式的知识归档子系统：把用户粘贴的文章消化成结构化摘要页，自动维护目录与时间线，OSS 多端同步。当前为 **Phase W1**（ingest 归档），query/lint 留待后续。
+Wiki 是 LLM Wiki 模式的知识归档子系统：把用户粘贴的文章消化成结构化摘要页，自动维护目录与时间线，OSS 多端同步；并可基于已归档内容回答提问。当前为 **Phase W1+W2**（ingest 归档 + query 查询），lint 留待 W3。
 
-### 怎么用
+### 归档文章（ingest）
 
 在钉钉里发一条带"归档"意图的消息，**正文 20 字以上**：
 
@@ -189,6 +189,26 @@ Wiki 是 LLM Wiki 模式的知识归档子系统：把用户粘贴的文章消�
 3. 在 `index.md` 追加目录条目，`log.md` 追加操作时间线
 4. 同步到 OSS（多端可见）
 5. 回复 `已归档: <标题>`
+
+### 查询知识库（query）
+
+归档后，直接就知识库内容提问，Router 会识别为 `WIKI_QUERY`：
+
+```
+知识库里关于 Rust 的内容
+wiki 里有没有讲内存安全的
+查一下知识库: 所有权机制
+```
+
+机器人会（2 次 LLM 调用，~20s）：
+1. 读 `index.md` → LLM 选出最相关的 ≤3 个页面文件名（JSON）
+2. 读这些页面正文 → LLM 合成回答，**用 `(页面名)` 标注来源**
+3. `log.md` 记录查询
+
+边界情况：
+- 知识库为空 → "知识库为空，先归档一些文章"
+- LLM 选不到相关页 → "未在知识库中找到相关内容"
+- LLM 返回不存在的文件名 → 自动过滤（防幻觉）
 
 ### 生成的页面长这样
 
@@ -231,15 +251,15 @@ vault/知识库/Wiki/
 
 ### 注意
 
-- **正文要够长**（≥20 字）。太短会被拒："请提供要归档的文章内容"。
-- **Router 自动识别归档意图**——不用关键字也能触发，但带前缀更稳。
-- 归档是 **1 次 LLM 调用**（~10s），在钉钉 60s 窗口内。
-- W1 只生成摘要页 + 索引；**不建实体图谱、不做交叉引用反向维护**（留 W2/W3）。
-- 已归档内容目前可通过 `查知识库 <关键词>`（SEARCH_KNOWLEDGE）关键词检索到 sources/ 下的 Markdown。
+- **归档正文要够长**（≥20 字）。太短会被拒："请提供要归档的文章内容"。
+- **Router 自动识别意图**——ingest/query 不用关键字也能触发，但带前缀更稳。
+- 归档 1 次 LLM 调用（~10s）；查询 2 次（~20s），都在钉钉 60s 窗口内。
+- W1+W2 只生成摘要页 + 索引 + 查询；**不建实体图谱、不做交叉引用反向维护、不做 lint 健康检查**（留 W3）。
+- 旧的 `查知识库 <关键词>`（SEARCH_KNOWLEDGE）仍是关键词检索；`WIKI_QUERY` 是 LLM 合成回答，更强但更慢。
 
 ## 当前状态与限制
 
-- ✅ **188 个单元测试通过**（PII / Security / OSS / Milvus / Router / Dispatcher / Planner / Executors / Graph / DingTalk Client / 记忆格式化 / 事实抽取 / 摘要 / 用户事实存储 / LLM 配置 / Wiki）
+- ✅ **198 个单元测试通过**（PII / Security / OSS / Milvus / Router / Dispatcher / Planner / Executors / Graph / DingTalk Client / 记忆格式化 / 事实抽取 / 摘要 / 用户事实存储 / LLM 配置 / Wiki）
 - ✅ **记忆模块 MVP 功能完整并经真机验证**（2026-06-24）：对话历史按时间召回、跨会话 user_id 召回、长期事实（自动抽取+显式工具+上下文注入）、重要性×时效重排、滚动摘要、多轮对话上下文（ANSWER 路径带历史）
 - ✅ **应用已验证可启动并端到端跑通**（2026-06-24）：uvicorn 启动、钉钉 Stream 连接、search_web 联网回答、多轮对话总结、长期事实存储与召回全部 live 验证
 - ✅ **pymilvus 3.0 全部适配**：`create_collection` 传显式 schema（避免 auto-schema 要 dimension）、`create_index` 用 `IndexParams`（旧 kwargs 被静默忽略）、`load_collection`、Hit 按 `entity` 解析、插入后 `flush()` 让标量 query 可见、`list_indexes` 判重避免重复建索引
