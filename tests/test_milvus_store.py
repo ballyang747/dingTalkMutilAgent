@@ -175,7 +175,15 @@ class QueryFakeClient(FakeClient):
         self.last_query_filter = None
     def query(self, collection_name, filter="", output_fields=None, limit=16384, **kw):
         self.last_query_filter = filter
-        rows = [dict(r, id=i) for i, r in enumerate(self.rows) if not r.get("is_summary")]
+        # Assign a deterministic increasing created_at by id, so time-based
+        # sorting is well-defined (real inserts in tests share a timestamp).
+        rows = []
+        for i, r in enumerate(self.rows):
+            if r.get("is_summary"):
+                continue
+            row = dict(r, id=i)
+            row["created_at"] = f"2026-01-01T00:00:{i:06d}+00:00"
+            rows.append(row)
         return rows
     def delete(self, collection_name, ids=None, **kw):
         self.deleted.extend(ids or [])
@@ -377,3 +385,20 @@ async def test_delete_messages_flushes():
     store = MilvusStore(collection="c", client=client, embedding=FakeEmbed())
     await store.delete_messages([1, 2])
     assert client.flush_calls == 1
+
+
+# --- recent_messages: chronological multi-turn history ---
+
+@pytest.mark.asyncio
+async def test_recent_messages_returns_newest_n_oldest_first():
+    """Multi-turn continuity needs the newest N messages in chronological
+    order, not vector-similar messages."""
+    store = MilvusStore(collection="c", client=QueryFakeClient(), embedding=FakeEmbed())
+    await store.add_message("s1", "u1", "user", "first")
+    await store.add_message("s1", "u1", "assistant", "second")
+    await store.add_message("s1", "u1", "user", "third")
+    rows = await store.recent_messages("s1", limit=2)
+    assert len(rows) == 2
+    # newest 2, oldest-first
+    assert rows[0]["content"] == "second"
+    assert rows[1]["content"] == "third"

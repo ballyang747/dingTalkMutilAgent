@@ -36,6 +36,8 @@ class NoStore:
         pass
     async def search(self, *a, **k):
         return []
+    async def recent_messages(self, session_id, limit=10):
+        return []
 
 
 def _thread_config(session_id):
@@ -205,6 +207,8 @@ class SummaryTriggerStore:
     async def add_message(self, *a, **k):
         pass
     async def search(self, *a, **k):
+        return []
+    async def recent_messages(self, session_id, limit=10):
         return []
     async def count_messages(self, sid):
         return self._count

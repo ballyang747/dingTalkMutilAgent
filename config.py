@@ -73,6 +73,10 @@ class Settings(BaseSettings):
     # within DingTalk's ~60s window (else DingTalk retransmits and the late
     # reply is dropped). Default 55 leaves a small margin.
     graph_run_timeout_seconds: float = 55.0
+    # How many recent messages (chronological) to include as conversation
+    # history each turn. Multi-turn continuity comes from here, not vector
+    # search (which returns similar, not recent, messages).
+    conversation_history_limit: int = 10
     # Per-recall-op timeout in build_context (embedding/Milvus/summarize).
     # Smaller than the LLM timeout so a slow embedding degrades to empty
     # history instead of blowing the turn budget.

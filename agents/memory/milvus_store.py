@@ -240,6 +240,18 @@ class MilvusStore:
             r["_id"] = r.get("id")
         return out
 
+    async def recent_messages(self, session_id, limit=10):
+        """Newest N messages in chronological (oldest-first) order.
+
+        Unlike vector ``search`` (which returns semantically-similar messages),
+        this returns the actual conversation flow — what multi-turn continuity
+        needs. Used by build_context so "summarize our chat" sees the real
+        recent turns, not just messages similar to the latest one.
+        """
+        rows = await self.list_messages(session_id, limit=limit, order="desc")
+        rows.reverse()  # newest-first → oldest-first for display
+        return rows
+
     async def add_summary(self, session_id, user_id, content):
         emb = await self._embedding.embed(content)
         c = self._get_client()

@@ -134,6 +134,8 @@ def build_graph(dispatcher, planner, router, security, pii, store, checkpointer=
 
     async def build_context(state):
         t0 = time.time()
+        from config import get_settings
+        s = get_settings()
         ctx = {"user_input": state.get("masked_input", state.get("user_input", "")),
                "session_id": state.get("session_id", ""), "user_id": state.get("user_id", "")}
         rt = _recall_timeout()
@@ -155,9 +157,7 @@ def build_graph(dispatcher, planner, router, security, pii, store, checkpointer=
         # threshold do we do the (still bounded) summarize work.
         if summary_agent:
             try:
-                from config import get_settings
                 from agents.summary_agent import maybe_summarize
-                s = get_settings()
                 if s.memory_summarize_enabled:
                     sid = ctx["session_id"]
                     _session_msg_counts[sid] = _session_msg_counts.get(sid, 0) + 1
@@ -180,10 +180,15 @@ def build_graph(dispatcher, planner, router, security, pii, store, checkpointer=
             q_emb = await _bounded(embedding.embed(ctx["user_input"]), "query embedding")
 
         history_parts = []
-        conv = await _bounded(store.search(ctx["session_id"], ctx["user_input"], emb=q_emb),
-                              "conversation recall")
-        if conv:
-            history_parts.append(format_history(conv))
+        # Multi-turn continuity: fetch the recent N messages in chronological
+        # order. Vector search returns semantically-similar messages (wrong
+        # tool for history — "summarize our chat" needs the actual recent
+        # turns, not messages similar to the latest one).
+        recent = await _bounded(
+            store.recent_messages(ctx["session_id"], limit=s.conversation_history_limit),
+            "conversation recall")
+        if recent:
+            history_parts.append(format_history(recent))
         # Inject long-term user facts relevant to this turn so the LLM can use
         # them without an explicit "what do you remember" prompt.
         if fact_store:
