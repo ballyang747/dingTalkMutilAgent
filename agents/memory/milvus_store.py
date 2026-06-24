@@ -20,19 +20,39 @@ def _escape_filter_value(value: str) -> str:
     return str(value).replace("\\", "\\\\").replace('"', '\\"')
 
 
+def _decay_half_life_days() -> float:
+    """Recency decay half-life (days), read from settings with a sane default.
+
+    Kept as a function (not cached) so tests that flip the setting are seen.
+    """
+    try:
+        from config import get_settings
+        return float(get_settings().memory_decay_half_life_days)
+    except Exception:
+        return 7.0
+
+
 def _parse_hits(results) -> list:
     """Normalize pymilvus search results into a list of field dicts.
 
     pymilvus 3.0 MilvusClient.search yields Hit dicts with an 'entity' key;
     older/fake clients yield (id, dist, fields) tuples. Shared by every store.
+    Attaches ``_distance`` (similarity) and ``_id`` so the re-ranker can blend
+    them and so callers can delete summarized rows by id.
     """
     out = []
     for r in results:
         for hit in r:
             if isinstance(hit, tuple):
-                out.append(hit[2])
+                _id, dist, fields = hit
+                fields = dict(fields)
+                fields["_id"] = _id
+                fields["_distance"] = dist
             else:
-                out.append(hit.get("entity", hit))
+                fields = dict(hit.get("entity", hit))
+                fields["_id"] = hit.get("id")
+                fields["_distance"] = hit.get("distance")
+            out.append(fields)
     return out
 
 
@@ -88,7 +108,12 @@ class MilvusStore:
             c.create_index(collection_name=self.collection, field_name="embedding",
                            index_type="AUTOINDEX", metric_type="COSINE")
 
-    async def add_message(self, session_id, user_id, role, content, importance=0.5):
+    async def add_message(self, session_id, user_id, role, content, importance=None):
+        # Auto-score importance (heuristic) when the caller doesn't supply one,
+        # so the decay re-ranker has signal without an extra LLM call.
+        if importance is None:
+            from agents.memory import score_importance
+            importance = score_importance(content)
         emb = await self._embedding.embed(content)
         c = self._get_client()
         c.insert(self.collection, [{
@@ -114,10 +139,17 @@ class MilvusStore:
                                   query=query, top_k=top_k)
 
     async def _search(self, filter, query, top_k):
+        from agents.memory import rerank_hits
         emb = await self._embedding.embed(query)
         c = self._get_client()
         # pymilvus 3.0 MilvusClient.search requires `data` as a list of vectors
         # (data=[emb]); a bare vector raises ParamError "search_data value [...] is illegal".
+        # Fetch a wider window then re-rank by similarity * importance * recency
+        # so recall prefers memorable, recent turns over old noise. The decay
+        # half-life is read from settings (default 7 days).
+        fetch_k = top_k * 2 if top_k else top_k
         results = c.search(self.collection, [emb], filter=filter,
-                           limit=top_k, output_fields=["content", "role", "created_at"])
-        return _parse_hits(results)
+                           limit=fetch_k, output_fields=["content", "role", "created_at", "importance"])
+        hits = _parse_hits(results)
+        half_life = _decay_half_life_days()
+        return rerank_hits(hits, half_life_days=half_life)[:top_k]

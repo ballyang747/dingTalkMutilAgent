@@ -108,3 +108,58 @@ async def test_search_parses_pymilvus3_dict_hits():
     assert len(res) == 1
     assert res[0]["content"] == "hello"
     assert res[0]["role"] == "user"
+
+
+# --- cross-session (user-level) recall ---
+
+@pytest.mark.asyncio
+async def test_search_by_user_filters_on_user_id():
+    """Long-term recall: search the conversation history by user_id across
+    sessions, not by session_id. The filter must be user_id == "..."."""
+    store = MilvusStore(collection="c", client=FilterCapturingClient(), embedding=FakeEmbed())
+    await store.search_by_user("u1", "q", top_k=5)
+    assert store._client.last_filter == 'user_id == "u1"'
+
+
+@pytest.mark.asyncio
+async def test_search_by_user_escapes_user_id():
+    store = MilvusStore(collection="c", client=FilterCapturingClient(), embedding=FakeEmbed())
+    await store.search_by_user('evil"; DROP == "x', "q", top_k=5)
+    assert store._client.last_filter == 'user_id == "evil\\"; DROP == \\"x"'
+
+
+@pytest.mark.asyncio
+async def test_search_by_user_returns_hits():
+    store = MilvusStore(collection="c", client=FakeClient(), embedding=FakeEmbed())
+    await store.add_message("s1", "u1", "user", "我喜欢用 python")
+    res = await store.search_by_user("u1", "python", top_k=5)
+    assert len(res) == 1
+    assert res[0]["content"] == "我喜欢用 python"
+
+
+# --- C1: importance auto-scoring + rerank metadata ---
+
+@pytest.mark.asyncio
+async def test_add_message_auto_scores_importance():
+    """importance defaults to a heuristic score (not a flat 0.5) when unset."""
+    store = MilvusStore(collection="c", client=FakeClient(), embedding=FakeEmbed())
+    await store.add_message("s1", "u1", "user", "怎么部署？")
+    row = store._client.rows[0]
+    assert row["importance"] == 0.5  # 0.3 base + 0.2 question
+
+
+@pytest.mark.asyncio
+async def test_add_message_respects_explicit_importance():
+    store = MilvusStore(collection="c", client=FakeClient(), embedding=FakeEmbed())
+    await store.add_message("s1", "u1", "user", "x", importance=0.9)
+    assert store._client.rows[0]["importance"] == 0.9
+
+
+@pytest.mark.asyncio
+async def test_search_attaches_distance_and_id():
+    """Re-ranking needs per-hit similarity + id; _parse_hits must attach them."""
+    store = MilvusStore(collection="c", client=FakeClient(), embedding=FakeEmbed())
+    await store.add_message("s1", "u1", "user", "hello")
+    res = await store.search("s1", "hello")
+    assert "_distance" in res[0]
+    assert "_id" in res[0]

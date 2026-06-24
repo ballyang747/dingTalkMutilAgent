@@ -92,3 +92,55 @@ def test_is_duplicate_distinct_fact():
 
 def test_is_duplicate_empty_new_is_duplicate():
     assert is_duplicate_fact("", [{"content": "anything"}]) is True
+
+
+# --- importance scoring + decay re-ranking (C1) ---
+
+from agents.memory import score_importance, rerank_hits
+from datetime import datetime, timezone
+
+
+def test_score_importance_base_for_plain():
+    assert score_importance("好的") == 0.3
+
+
+def test_score_importance_question_boost():
+    assert score_importance("怎么部署？") > score_importance("好的")
+
+
+def test_score_importance_length_boost():
+    assert score_importance("x" * 100) > score_importance("x")
+
+
+def test_score_importance_capped_at_1():
+    assert score_importance("？" + "x" * 300) <= 1.0
+
+
+def test_rerank_boosts_higher_importance_at_equal_sim():
+    now = datetime(2026, 6, 24, tzinfo=timezone.utc)
+    ts = "2026-06-24T00:00:00+00:00"
+    hits = [
+        {"content": "low", "_distance": 0.9, "importance": 0.3, "created_at": ts},
+        {"content": "high", "_distance": 0.9, "importance": 0.9, "created_at": ts},
+    ]
+    out = rerank_hits(hits, half_life_days=7, now=now)
+    assert out[0]["content"] == "high"
+
+
+def test_rerank_recency_breaks_tie():
+    now = datetime(2026, 6, 24, tzinfo=timezone.utc)
+    old_ts = "2026-06-17T00:00:00+00:00"  # 7 days ago = one half-life
+    new_ts = "2026-06-24T00:00:00+00:00"
+    hits = [
+        {"content": "old", "_distance": 0.9, "importance": 0.5, "created_at": old_ts},
+        {"content": "new", "_distance": 0.9, "importance": 0.5, "created_at": new_ts},
+    ]
+    out = rerank_hits(hits, half_life_days=7, now=now)
+    assert out[0]["content"] == "new"
+
+
+def test_rerank_preserves_order_without_decay_fields():
+    # hits missing importance/created_at must not crash and stay stable
+    hits = [{"content": "a", "_distance": 0.8}, {"content": "b", "_distance": 0.9}]
+    out = rerank_hits(hits, half_life_days=7)
+    assert out[0]["content"] == "b"  # higher similarity wins

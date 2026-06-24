@@ -32,6 +32,10 @@ class Settings(BaseSettings):
     milvus_collection_facts: str = "user_facts"
     memory_facts_enabled: bool = True
     memory_auto_extract: bool = True
+    memory_decay_half_life_days: float = 7.0
+    memory_summarize_enabled: bool = True
+    memory_summarize_threshold: int = 20
+    memory_summarize_batch: int = 10
 
     # Obsidian / Vault
     obsidian_vault_path: str = "./vault"

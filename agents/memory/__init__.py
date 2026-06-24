@@ -5,8 +5,62 @@ dicts into the string shown to the LLM. Both the ``recall`` tool (via
 MemoryExecutor) and graph ``build_context`` route through it so recall stays
 consistent everywhere.
 """
+import math
+from datetime import datetime, timezone
 
 _ROLE_TAG = {"user": "用户", "assistant": "助手", "system": "系统"}
+
+_QUESTION_MARKERS = ("?", "？", "吗", "怎么", "如何", "为什么", "为啥", "哪")
+
+
+def score_importance(content: str) -> float:
+    """Heuristic 0..1 importance for a message, used at write time.
+
+    Cheap (no LLM): questions and longer messages rank higher. Used by the
+    decay re-ranker so recall prefers important + recent turns over old noise.
+    """
+    c = content or ""
+    score = 0.3
+    if any(m in c for m in _QUESTION_MARKERS):
+        score += 0.2
+    if len(c) > 50:
+        score += 0.2
+    if len(c) > 200:
+        score += 0.3
+    return min(1.0, score)
+
+
+def rerank_hits(hits: list, half_life_days: float = 7.0, now=None) -> list:
+    """Re-rank vector-search hits by similarity *boosted* by importance & recency.
+
+    ``score = similarity + 0.3 * importance * recency`` where recency decays
+    as ``exp(-age_days / half_life_days)``. Similarity dominates (so we don't
+    bury a highly-relevant hit); importance+recency break ties and lift
+    memorable, recent turns. ``_distance`` carries the metric score from
+    Milvus (COSINE → higher is more similar). Tolerates missing fields.
+    """
+    now = now or datetime.now(timezone.utc)
+
+    def _score(h):
+        sim = h.get("_distance")
+        if not isinstance(sim, (int, float)):
+            sim = 0.5
+        imp = h.get("importance")
+        imp = 0.5 if imp is None else imp
+        recency = 1.0
+        created = h.get("created_at")
+        if created and half_life_days and half_life_days > 0:
+            try:
+                ct = datetime.fromisoformat(created)
+                if ct.tzinfo is None:
+                    ct = ct.replace(tzinfo=timezone.utc)
+                age_days = max(0.0, (now - ct).total_seconds() / 86400)
+                recency = math.exp(-age_days / half_life_days)
+            except Exception:
+                pass
+        return sim + 0.3 * imp * recency
+
+    return sorted(hits or [], key=_score, reverse=True)
 
 
 def format_history(items: list) -> str:
