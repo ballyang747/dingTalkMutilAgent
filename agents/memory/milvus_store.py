@@ -39,8 +39,17 @@ class MilvusStore:
 
     def ensure_collection(self):
         c = self._get_client()
-        if c.has_collection(self.collection):
-            return
+        if not c.has_collection(self.collection):
+            self._create(c)
+        # Load the collection so search can see sealed-segment data. Without
+        # this, MilvusClient.search returns empty (segments not in memory).
+        # load_collection on an already-loaded collection is a no-op.
+        try:
+            c.load_collection(self.collection)
+        except Exception as e:
+            logger.warning("load_collection failed (search may return empty): %s", e)
+
+    def _create(self, c):
         from pymilvus import CollectionSchema, FieldSchema, DataType
         fields = [
             FieldSchema("id", DataType.INT64, is_primary=True, auto_id=True),
@@ -76,10 +85,18 @@ class MilvusStore:
         emb = await self._embedding.embed(query)
         c = self._get_client()
         safe_sid = _escape_filter_value(session_id)
-        results = c.search(self.collection, emb, filter=f'session_id == "{safe_sid}"',
+        # pymilvus 3.0 MilvusClient.search requires `data` as a list of vectors
+        # (data=[emb]); a bare vector raises ParamError "search_data value [...] is illegal".
+        results = c.search(self.collection, [emb], filter=f'session_id == "{safe_sid}"',
                            limit=top_k, output_fields=["content", "role"])
         out = []
         for r in results:
-            for _id, _dist, fields in r:
+            for hit in r:
+                # pymilvus 3.0 MilvusClient.search yields Hit dicts with an
+                # 'entity' key; older/fake clients yield (id, dist, fields) tuples.
+                if isinstance(hit, tuple):
+                    fields = hit[2]
+                else:
+                    fields = hit.get("entity", hit)
                 out.append(fields)
         return out
