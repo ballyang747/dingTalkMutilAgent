@@ -3,6 +3,8 @@ from typing import TypedDict
 
 from langgraph.graph import StateGraph, END
 
+from agents.memory import format_history
+
 logger = logging.getLogger(__name__)
 
 
@@ -54,7 +56,7 @@ def build_graph(dispatcher, planner, router, security, pii, store, checkpointer=
                "session_id": state.get("session_id", ""), "user_id": state.get("user_id", "")}
         try:
             history = await store.search(state["session_id"], ctx["user_input"])
-            ctx["history"] = "\n".join(h.get("content", "") for h in history) if history else ""
+            ctx["history"] = format_history(history) if history else ""
         except Exception:
             ctx["history"] = ""
         return {"context": ctx}

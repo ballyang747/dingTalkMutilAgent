@@ -88,7 +88,7 @@ class MilvusStore:
         # pymilvus 3.0 MilvusClient.search requires `data` as a list of vectors
         # (data=[emb]); a bare vector raises ParamError "search_data value [...] is illegal".
         results = c.search(self.collection, [emb], filter=f'session_id == "{safe_sid}"',
-                           limit=top_k, output_fields=["content", "role"])
+                           limit=top_k, output_fields=["content", "role", "created_at"])
         out = []
         for r in results:
             for hit in r:
