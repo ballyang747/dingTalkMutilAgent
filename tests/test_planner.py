@@ -58,3 +58,11 @@ async def test_same_tool_steps_do_not_collide():
     assert results["s2"] == "done:search_web#2"
     # tool key is a list holding both, neither overwrites the other
     assert results["search_web"] == ["done:search_web#1", "done:search_web#2"]
+
+
+def test_planner_prompt_contains_json_keyword():
+    """DashScope json_mode requires the literal word 'json' in the messages;
+    without it the Planner's structured-output call 400s and falls back to a
+    single answer step, losing multi-step planning."""
+    from agents.planner import PLANNER_PROMPT
+    assert "json" in PLANNER_PROMPT.lower()

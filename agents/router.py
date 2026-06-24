@@ -8,7 +8,7 @@ logger = logging.getLogger(__name__)
 SYSTEM_PROMPT = """你是意图分类器。根据用户消息输出 action:
 SEARCH_WEB (联网搜索), QUERY_TODO (查待办), WRITE_TODO (写待办),
 SEARCH_KNOWLEDGE (查知识库), ANSWER (普通问答), PLAN (需多步规划)。
-只输出结构化结果。"""
+以 JSON 格式输出结构化结果。"""
 
 
 class Router:

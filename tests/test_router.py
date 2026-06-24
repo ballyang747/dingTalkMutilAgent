@@ -31,3 +31,11 @@ async def test_fallback_to_answer_on_failure():
             return _Bound()
     r = await Router(llm=BadLLM()).classify("随便", {})
     assert r.action == "ANSWER"
+
+
+def test_system_prompt_contains_json_keyword():
+    """DashScope json_mode requires the literal word 'json' in the messages;
+    without it the Router's structured-output call 400s and every message
+    silently falls back to ANSWER (losing search/todo routing)."""
+    from agents.router import SYSTEM_PROMPT
+    assert "json" in SYSTEM_PROMPT.lower()
