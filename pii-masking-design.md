@@ -48,7 +48,7 @@
 ### LangGraph 集成（双向脱敏）
 
 ```
-StateGraph 10 节点流水线:
+StateGraph 11 节点流水线:
 
 ① security_filter    ← 安全检查
 ② pii_mask_input     ← 输入脱敏 (本模块)

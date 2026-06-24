@@ -19,7 +19,7 @@
     │
     ▼
 ┌──────────────────────────────────────────────────────────────┐
-│                  LangGraph StateGraph (10 节点)               │
+│                  LangGraph StateGraph (11 节点)               │
 │                                                              │
 │  ① security_filter → ② pii_mask_input → ③ store_user_msg   │
 │         │                                                    │
@@ -68,7 +68,7 @@
 - 多 Agent 协作编排
 - 结果聚合与响应
 
-**技术**：LangGraph StateGraph 编排（10 节点 DAG 流水线）
+**技术**：LangGraph StateGraph 编排（11 节点 DAG 流水线）
 
 **Planner 输出结构**（Pydantic `ReasonerOutput` / `PlannerOutput`）：
 ```json
@@ -116,7 +116,7 @@
 |-------|------|------|
 | **Search Agent** | 搜索能力 | DashScope 联网搜索 (enable_search) |
 | **Repo Agent** | Obsidian 知识库 | 日程记录、TODO 管理、知识检索、**OSS 多端同步** |
-| **Memory Agent** | 记忆管理 | 短期记忆、智能压缩、动态 TTL |
+| **Memory Agent** | 记忆管理 | 对话召回、长期事实（自动抽取+显式）、重要性×时效重排、滚动摘要 |
 | **Domain Expert** | 领域专家 | 沉淀的技术知识、FAQ |
 
 ---
@@ -124,15 +124,18 @@
 ### 2.4 Memory Agent
 
 **当前实现**：
-- **Milvus 存储**：消息+向量+元数据持久化（脱敏后，MilvusClient API）
-- **智能压缩**：基于重要性评分，保留关键信息
-- **动态 TTL**：会话自动过期清理
+- **Milvus 对话存储**：消息+向量+元数据持久化（脱敏后，MilvusClient API），写入时自动打 `importance`
+- **召回格式化**：`format_history` 角色标记 + 去重 + 按时间排序；`recall` 工具返回字符串
+- **重要性 × 时效重排**：`rerank_hits` 按 `相似度 + 0.3·importance·exp(-age/半衰期)` 重排
+- **长期事实**：`user_facts` collection（按 user_id，跨会话）；`FactExtractor` 每轮自动抽取并去重；`build_context` 注入 top-3 相关事实；显式 `store_fact`/`recall_facts` 工具
+- **滚动摘要**：会话超阈值时 `SummaryAgent` 压缩最旧批次为 `is_summary` 行并删原消息
+- **跨会话召回**：`MilvusStore.search_by_user`（按 user_id）
 
-**数据表**：
-- `sessions`：会话管理
-- `messages`：消息历史（含重要性评分，脱敏后）
-- `user_profiles`：用户画像（待 Obsidian 开发后启用）
-- `knowledge`：知识图谱（待开发）
+**数据表（Milvus collections）**：
+- `conversations`：消息历史（含 importance / is_summary，脱敏后）
+- `user_facts`：长期事实（按 user_id）
+- `user_profiles`：用户画像（未实现，待 Obsidian）
+- `knowledge`：知识图谱（未实现）
 
 ---
 
@@ -371,13 +374,15 @@ Router (意图分类) → Dispatcher (TOOL_MAP 路由) → SearchExecutor
 | 功能 | 描述 | 状态 |
 |------|------|------|
 | M01 | Milvus 消息存储 | ✅ 已完成 |
-| M02 | 消息历史管理 | ✅ 已完成 |
-| M03 | 智能压缩（重要性评分） | ✅ 已完成 |
-| M04 | 动态 TTL 过期 | ✅ 已完成 |
-| M05 | 脱敏后存储 | ✅ 已设计 |
-| M06 | Milvus 向量搜索 | ✅ 已完成（百炼 qwen-embedding + qwen3-rerank） |
-| M07 | 用户画像自动更新 | ⏳ 等 Obsidian |
-| M08 | 跨会话知识抽取 | ⏳ 等 Obsidian |
+| M02 | 消息历史管理 | ✅ 已完成（角色标记 + 去重 + 按时间排序）|
+| M03 | 智能压缩（重要性评分） | ✅ 已完成（启发式 score_importance + 时效衰减 rerank_hits）|
+| M04 | 动态 TTL 过期 | ✅ 已完成（时效衰减半衰期可配；滚动摘要删除旧消息）|
+| M05 | 脱敏后存储 | ✅ 已完成 |
+| M06 | Milvus 向量搜索 | ✅ 已完成（text-embedding-v2 + 重要性×时效重排）|
+| M07 | 用户画像自动更新 | ⏳ 等 Obsidian（user_profiles 表未建）|
+| M08 | 跨会话知识抽取 | ✅ 已完成（自动事实抽取 FactExtractor + user_facts collection + 上下文注入）|
+| M09 | 跨会话消息召回 | ✅ 已完成（MilvusStore.search_by_user 按 user_id）|
+| M10 | 滚动摘要 | ✅ 已完成（SummaryAgent + maybe_summarize，超阈值压缩最旧批次）|
 
 ### 5.4 Obsidian 知识库功能
 
@@ -400,7 +405,7 @@ Router (意图分类) → Dispatcher (TOOL_MAP 路由) → SearchExecutor
 
 ---
 
-## 六、数据流（LangGraph StateGraph 10 节点）
+## 六、数据流（LangGraph StateGraph 11 节点）
 
 ```
 1. 用户发送消息 (钉钉 Stream → chat_callback → agent.graph.ainvoke())
@@ -409,25 +414,27 @@ Router (意图分类) → Dispatcher (TOOL_MAP 路由) → SearchExecutor
        ↓
 3. ② pii_mask_input — PII 脱敏 (正则 + GLiNER)
        ↓
-4. ③ store_user_msg — 脱敏消息写入 Milvus
+4. ③ store_user_msg — 脱敏消息写入 Milvus（自动打 importance）
        ↓
-5. ④ build_context — 检索历史记忆 + 构建上下文
+5. ④ extract_facts — mem0 风格：LLM 抽取可记忆事实 → 去重 → 写 user_facts
        ↓
-6. ⑤ reason — Router 意图分类 + Planner 任务分解 (Pydantic structured output)
+6. ⑤ build_context — 召回对话历史 + 注入相关长期事实；超阈值触发滚动摘要
+       ↓
+7. ⑥ reason — Router 意图分类 + Planner 任务分解 (Pydantic structured output)
        ↓
    ┌───┴───┐
    ▼       ▼
-7a. ⑥ execute — Dispatcher 路由 + DAG 并行执行 tool steps
-7b. ⑥ plan    — 多步计划生成 (需确认时)
+8a. ⑦ execute — Dispatcher 路由 + DAG 并行执行 tool steps
+8b. ⑦ plan    — 多步计划生成 (需确认时)
    └───┬───┘
        ↓
-8. ⑦ synthesize_response — 聚合执行结果，生成最终回答
+9. ⑧ synthesize_response — 聚合执行结果，生成最终回答
        ↓
-9. ⑧ pii_mask_output — 输出 PII 脱敏
+10. ⑨ pii_mask_output — 输出 PII 脱敏
        ↓
-10. ⑨ store_assistant_msg — 脱敏回答写入 Milvus
+11. ⑩ store_assistant_msg — 脱敏回答写入 Milvus
        ↓
-11. ⑩ END — 返回响应给用户 (AsyncSqliteSaver 持久化 graph state)
+12. ⑪ END — 返回响应给用户 (AsyncSqliteSaver 持久化 graph state)
 ```
 
 **关键点**：
@@ -460,20 +467,22 @@ Router (意图分类) → Dispatcher (TOOL_MAP 路由) → SearchExecutor
 dingtalk-poc/
 ├── agents/
 │   ├── __init__.py
-│   ├── graph.py            # LangGraph StateGraph (10 节点)
+│   ├── graph.py            # LangGraph StateGraph (11 节点)
 │   ├── router.py           # 意图分类 + structured output
 │   ├── dispatcher.py       # 统一工具分发
 │   ├── structured_output.py # Pydantic 输出模型
 │   ├── planner.py          # 任务规划 + DAG 执行
 │   ├── llm.py              # ChatOpenAI + DashScope
+│   ├── fact_extractor.py   # mem0 风格自动事实抽取
+│   ├── summary_agent.py    # 滚动摘要 + maybe_summarize 触发器
 │   ├── executor/
 │   │   ├── search.py, repo.py, memory.py, domain.py
 │   └── memory/
-│       ├── milvus_store.py, embedding.py, reranker.py
-│       ├── scorer.py, summarizer.py
-│       ├── knowledge_graph.py, user_profile.py
-│       ├── recall_optimizer.py, suggestion_engine.py
-│       └── visualizer.py
+│       ├── __init__.py     # format_history / format_facts / score_importance / rerank_hits / is_duplicate_fact
+│       ├── milvus_store.py # 对话存储 + 跨会话召回 + 摘要操作
+│       ├── user_fact_store.py
+│       └── embedding.py
+│       # 未实现：reranker, knowledge_graph, user_profile, recall_optimizer, suggestion_engine, visualizer
 ├── services/
 │   ├── pii_masker.py, security.py
 │   ├── oss_client.py, dingtalk_org.py, knowledge_access.py
@@ -504,7 +513,17 @@ dingtalk-poc/
 | is_summary | BOOL | 是否压缩摘要 |
 | created_at | VARCHAR(32) | ISO 8601 |
 
-**user_profiles**（用户画像）：
+**user_facts**（长期事实，跨会话）：
+| 字段 | 类型 | 说明 |
+|------|------|------|
+| id | INT64 (auto_id) | 主键 |
+| user_id | VARCHAR(64) | 用户 ID |
+| content | VARCHAR(4096) | 事实内容 |
+| kind | VARCHAR(32) | 类别（preference/profile/skill/general）|
+| embedding | FLOAT_VECTOR(1536) | 文本向量 |
+| created_at | VARCHAR(32) | ISO 8601 |
+
+**user_profiles**（用户画像，未实现）：
 | 字段 | 类型 | 说明 |
 |------|------|------|
 | user_id | VARCHAR(64) PK | 用户 ID |
@@ -512,7 +531,7 @@ dingtalk-poc/
 | embedding | FLOAT_VECTOR(1536) | 画像向量 |
 | updated_at | VARCHAR(32) | 更新时间 |
 
-**knowledge**（知识图谱）：
+**knowledge**（知识图谱，未实现）：
 | 字段 | 类型 | 说明 |
 |------|------|------|
 | id | INT64 (auto_id) | 主键 |
@@ -524,11 +543,13 @@ dingtalk-poc/
 | embedding | FLOAT_VECTOR(1536) | 文本向量 |
 | created_at | VARCHAR(32) | 创建时间 |
 
-### 9.2 记忆压缩策略
+### 9.2 记忆压缩与重排策略
 
-- **触发条件**：消息数 > max_history × compress_threshold
-- **评分依据**：规则评分 + LLM 确认
-- **保留策略**：重要性高的消息优先保留
+- **重要性评分**：`score_importance(content)` 启发式 0..1（问句/长度加分），写入时自动打分，不额外调 LLM
+- **召回重排**：`rerank_hits` 按 `相似度 + 0.3 × importance × exp(-age/半衰期)` 重排，相似度主导，重要性+时效作加成与 tiebreaker；`_search` 取 top_k×2 再裁剪到 top_k
+- **滚动摘要触发**：会话非摘要消息数 > `MEMORY_SUMMARIZE_THRESHOLD`（默认 20）
+- **压缩动作**：取最旧 `MEMORY_SUMMARIZE_BATCH`（默认 10）条 → LLM 摘要 → 写 `is_summary=True` 行（importance=1.0）→ 删除原消息
+- **安全策略**：LLM 返回空摘要时不删原消息（宁可保留也不因压缩失败丢数据）
 
 ---
 

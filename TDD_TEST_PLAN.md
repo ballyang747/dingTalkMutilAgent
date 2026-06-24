@@ -64,7 +64,7 @@ T03-10: execute_task → Dispatcher.dispatch_step
 
 ### T04: Agent Graph 端到端
 ```
-T04-01: Graph 编译成功 (10 nodes)
+T04-01: Graph 编译成功 (11 nodes)
 T04-02: route_decision → execute (简单任务)
 T04-03: route_decision → plan (复杂任务)
 T04-04: security_filter → 拦截不安全输入
@@ -250,28 +250,32 @@ T32-02: 空输入 → 通用回复
 
 ```
 tests/
-├── test_agent_graph.py            # T04 Graph 端到端 (4 tests)
+├── test_agent_graph.py            # T04 Graph 端到端 (9 tests)
 ├── test_dingtalk_client.py        # DingTalk Stream 客户端 (5 tests)
-├── test_dispatcher.py             # T02 Dispatcher 工具分发 (4 tests)
+├── test_dispatcher.py             # T02 Dispatcher 工具分发 (6 tests)
 ├── test_domain_executor.py        # T32 领域专家 (3 tests)
 ├── test_embedding.py              # Embedding 服务 (2 tests)
+├── test_fact_extractor.py         # 自动事实抽取 (6 tests)
 ├── test_integration_smoke.py      # 集成冒烟（默认跳过，3 tests）
 ├── test_llm.py                    # LLM 配置 (3 tests)
-├── test_memory_executor.py        # T31 记忆执行器 (3 tests)
-├── test_milvus_store.py           # MilvusStore (2 tests)
+├── test_memory_executor.py        # T31 记忆执行器 + 事实工具 (8 tests)
+├── test_memory_format.py          # 召回格式化 + 重要性 + 重排 (19 tests)
+├── test_milvus_store.py           # MilvusStore + 跨会话 + 摘要操作 (16 tests)
 ├── test_oss_client.py             # T21-T25 OSS 客户端 (5 tests)
 ├── test_pii_masker.py             # T14-T17 PII 检测脱敏 (9 tests)
 ├── test_pii_masker_gliner.py      # GLiNER live（integration，1 test）
 ├── test_planner.py                # T03 Planner + DAG (4 tests)
-├── test_repo_executor.py          # T06-T13 日程/TODO/知识库 (13 tests)
+├── test_repo_executor.py          # T06-T13 日程/TODO/知识库 (28 tests)
 ├── test_router.py                 # T01 Router 意图分类 (3 tests)
 ├── test_search_executor.py        # T30 搜索执行器 (4 tests)
-└── test_security_filter.py        # T18-T20 安全过滤 (6 tests)
+├── test_security_filter.py        # T18-T20 安全过滤 (6 tests)
+├── test_summary_agent.py          # 滚动摘要 + maybe_summarize (8 tests)
+└── test_user_fact_store.py        # 长期事实存储 (5 tests)
 ```
 
 **测试统计：**
-- 单元测试文件：16（+ 1 集成冒烟默认跳过）
-- 单元测试：**71 passed**，3 deselected（`pytest -q`）
+- 单元测试文件：20（+ 1 集成冒烟默认跳过）
+- 单元测试：**150 passed**，3 deselected（`pytest -q`）
 - 通过率：100%（单元测试）
 - 集成测试（`pytest -m integration`）需真实凭据，至今未真跑
 
@@ -290,7 +294,7 @@ tests/
 
 新架构:
   agents/
-    ├── graph.py           → Agent (LangGraph StateGraph, 10 nodes)
+    ├── graph.py           → Agent (LangGraph StateGraph, 11 nodes)
     ├── router.py          → Router (intent classification, structured output)
     ├── dispatcher.py      → Dispatcher (unified TOOL_MAP, tool execution)
     ├── structured_output.py → Pydantic models (ReasonerOutput, PlannerOutput)
