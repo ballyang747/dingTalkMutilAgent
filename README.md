@@ -125,7 +125,7 @@ python -m uvicorn main:app --reload
 - ✅ **应用已验证可启动运行**（2026-06-24）：uvicorn 启动、`/health` 200、Milvus `ensure_collection` 通过、钉钉 Stream 连接成功、`AsyncSqliteSaver` checkpointer 生效
 - ✅ **依赖齐全**：`oss2`、`langgraph-checkpoint-sqlite`、`gliner`+`torch` 均已安装，无运行时降级（OSS/checkpointer/GLiNER 全部 live）
 - ⚠️ **集成测试从未真跑**：`tests/test_integration_smoke.py` 默认跳过。真实 LLM 链路（Router/Planner 结构化输出、DashScope `enable_search`、真实 Milvus/OSS/钉钉）需填好 `.env` 后用 `pytest -m integration -v` 验证
-- ⚠️ **Milvus 向量检索报 ParamError**：`build_context` 的 `store.search` 报 `search_data value [...] is illegal`（疑似向量维度与 collection 不一致），被 `except` 吞掉、`history=""`。**不影响回复**，但多轮记忆召回失效——待修
+- ✅ **Milvus 多轮记忆召回已修复**：pymilvus 3.0 三处不兼容已修——`search` 传 `data=[emb]`（非裸向量）、`ensure_collection` 加 `load_collection`、Hit 结果按 `entity` 解析（非元组解包）。live 验证多轮召回可用
 - ⚠️ **GLiNER 对中文人名检出弱**：`gliner-pii-small-v1.0`（`ettin-encoder-68m` 基座）偏英文，对"张三"这类中文人名识别率低；正则 PII 仍覆盖手机/邮箱/身份证等主要场景。改进需换中文 NER 模型或加人名词典
 - ℹ️ **基于最新 langchain 套件**：langgraph 1.x（非 0.2），checkpointer 用 `AsyncSqliteSaver`，`build_components()` 为 async；详见 [env-quirks memory](.claude/projects) 或提交历史
 
