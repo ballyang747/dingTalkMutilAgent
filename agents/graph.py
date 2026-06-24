@@ -3,7 +3,7 @@ from typing import TypedDict
 
 from langgraph.graph import StateGraph, END
 
-from agents.memory import format_history
+from agents.memory import format_history, format_facts, is_duplicate_fact
 
 logger = logging.getLogger(__name__)
 
@@ -19,7 +19,8 @@ class PlanState(TypedDict, total=False):
     response: str
 
 
-def build_graph(dispatcher, planner, router, security, pii, store, checkpointer=None):
+def build_graph(dispatcher, planner, router, security, pii, store, checkpointer=None,
+                fact_store=None, fact_extractor=None):
     g = StateGraph(PlanState)
 
     async def security_filter(state):
@@ -51,14 +52,47 @@ def build_graph(dispatcher, planner, router, security, pii, store, checkpointer=
                 logger.warning("store user msg failed: %s", e)
         return {}
 
+    async def extract_facts(state):
+        # Auto-extract memorable facts from this turn's (masked) user input
+        # and store any new ones against the user. Runs before build_context
+        # so a fact stated this turn is also recallable this turn. Best-effort:
+        # never breaks the turn on LLM/store errors.
+        if not fact_store or not fact_extractor:
+            return {}
+        user_input = state.get("masked_input", state.get("user_input", ""))
+        user_id = state.get("user_id", "")
+        if not user_input or not user_id:
+            return {}
+        try:
+            for fact in await fact_extractor.extract(user_input):
+                existing = await fact_store.search_facts(user_id, fact, top_k=3)
+                if is_duplicate_fact(fact, existing):
+                    continue
+                await fact_store.add_fact(user_id, fact)
+        except Exception as e:
+            logger.warning("auto fact extract failed: %s", e)
+        return {}
+
     async def build_context(state):
         ctx = {"user_input": state.get("masked_input", state.get("user_input", "")),
                "session_id": state.get("session_id", ""), "user_id": state.get("user_id", "")}
+        history_parts = []
         try:
-            history = await store.search(state["session_id"], ctx["user_input"])
-            ctx["history"] = format_history(history) if history else ""
+            conv = await store.search(state["session_id"], ctx["user_input"])
+            if conv:
+                history_parts.append(format_history(conv))
         except Exception:
-            ctx["history"] = ""
+            pass
+        # Inject long-term user facts relevant to this turn so the LLM can use
+        # them without an explicit "what do you remember" prompt.
+        if fact_store:
+            try:
+                facts = await fact_store.search_facts(ctx["user_id"], ctx["user_input"], top_k=3)
+                if facts:
+                    history_parts.append(format_facts(facts))
+            except Exception as e:
+                logger.warning("fact recall failed: %s", e)
+        ctx["history"] = "\n".join(p for p in history_parts if p)
         return {"context": ctx}
 
     async def reason(state):
@@ -141,6 +175,7 @@ def build_graph(dispatcher, planner, router, security, pii, store, checkpointer=
     g.add_node("security_filter", security_filter)
     g.add_node("pii_mask_input", pii_mask_input)
     g.add_node("store_user_msg", store_user_msg)
+    g.add_node("extract_facts", extract_facts)
     g.add_node("build_context", build_context)
     g.add_node("reason", reason)
     g.add_node("execute", execute)
@@ -152,7 +187,8 @@ def build_graph(dispatcher, planner, router, security, pii, store, checkpointer=
     g.set_entry_point("security_filter")
     g.add_edge("security_filter", "pii_mask_input")
     g.add_edge("pii_mask_input", "store_user_msg")
-    g.add_edge("store_user_msg", "build_context")
+    g.add_edge("store_user_msg", "extract_facts")
+    g.add_edge("extract_facts", "build_context")
     g.add_edge("build_context", "reason")
     g.add_conditional_edges("reason", route_decision, {"execute": "execute", "plan": "plan", "synthesize": "synthesize"})
     g.add_edge("execute", "synthesize")

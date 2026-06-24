@@ -121,3 +121,61 @@ async def test_graph_does_not_leak_prior_turn_response(tmp_path):
     out2 = await g.ainvoke({"user_input": "天气", "session_id": "t1", "user_id": "u1"}, config=cfg)
     assert "result:天气" in out2["response"], f"leaked prior turn: {out2['response']!r}"
     assert "result:你好" not in out2["response"]
+
+
+# --- auto fact extraction + long-term memory injection ---
+
+class FakeFactExtractor:
+    def __init__(self, facts):
+        self.facts = list(facts)
+    async def extract(self, user_input):
+        return list(self.facts)
+
+
+class CapturingFactStore:
+    def __init__(self, existing=None):
+        self.added = []
+        self.existing = existing or []
+    async def add_fact(self, user_id, content, kind="general"):
+        self.added.append((user_id, content, kind))
+    async def search_facts(self, user_id, query, top_k=5):
+        return list(self.existing)
+
+
+@pytest.mark.asyncio
+async def test_graph_auto_extracts_and_stores_new_fact():
+    fe = FakeFactExtractor(["喜欢用 python"])
+    fs = CapturingFactStore()
+    g = build_graph(dispatcher=FakeDispatcher(), planner=FakePlanner(),
+                    router=FakeRouter(), security=NoSecurity(), pii=NoPII(), store=NoStore(),
+                    fact_store=fs, fact_extractor=fe)
+    await g.ainvoke({"user_input": "我喜欢用 python", "session_id": "s1", "user_id": "u1"},
+                    config=_thread_config("s1"))
+    assert fs.added and fs.added[0][1] == "喜欢用 python"
+
+
+@pytest.mark.asyncio
+async def test_graph_skips_duplicate_fact():
+    fe = FakeFactExtractor(["喜欢 python"])
+    fs = CapturingFactStore(existing=[{"content": "喜欢 python", "kind": "preference"}])
+    g = build_graph(dispatcher=FakeDispatcher(), planner=FakePlanner(),
+                    router=FakeRouter(), security=NoSecurity(), pii=NoPII(), store=NoStore(),
+                    fact_store=fs, fact_extractor=fe)
+    await g.ainvoke({"user_input": "喜欢 python", "session_id": "s1", "user_id": "u1"},
+                    config=_thread_config("s1"))
+    assert fs.added == []
+
+
+@pytest.mark.asyncio
+async def test_graph_injects_facts_into_history():
+    class HistoryEchoDispatcher:
+        async def dispatch_step(self, tool, ctx):
+            return ctx.get("history", "")
+    fe = FakeFactExtractor([])
+    fs = CapturingFactStore(existing=[{"content": "喜欢深色主题", "kind": "preference"}])
+    g = build_graph(dispatcher=HistoryEchoDispatcher(), planner=FakePlanner(),
+                    router=FakeRouter(), security=NoSecurity(), pii=NoPII(), store=NoStore(),
+                    fact_store=fs, fact_extractor=fe)
+    out = await g.ainvoke({"user_input": "聊聊配色", "session_id": "s1", "user_id": "u1"},
+                          config=_thread_config("s1"))
+    assert "[长期记忆] 喜欢深色主题" in out["response"]

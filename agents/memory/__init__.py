@@ -39,3 +39,35 @@ def format_history(items: list) -> str:
         tag = _ROLE_TAG.get(role, role)
         parts.append(f"[{tag}] {content}")
     return "\n".join(parts)
+
+
+def format_facts(facts: list) -> str:
+    """Format recalled user facts into `[长期记忆] ...` lines for the LLM.
+
+    Facts have no role; each becomes one tagged line. Empty content skipped.
+    Tolerates both dict hits and bare strings.
+    """
+    out: list[str] = []
+    for f in facts or []:
+        content = (f.get("content", "") if isinstance(f, dict) else str(f)).strip()
+        if content:
+            out.append(f"[长期记忆] {content}")
+    return "\n".join(out)
+
+
+def is_duplicate_fact(new: str, existing: list) -> bool:
+    """Cheap dedup for auto-extracted facts: treat the new fact as a duplicate
+    if it exactly matches, or is a substring of (or contains) any existing
+    fact. Crude but avoids the obvious repeated-store case without a distance
+    threshold. Empty new content counts as a duplicate (skip it).
+    """
+    n = (new or "").strip().lower()
+    if not n:
+        return True
+    for f in existing or []:
+        c = (f.get("content", "") if isinstance(f, dict) else str(f)).strip().lower()
+        if not c:
+            continue
+        if n == c or n in c or c in n:
+            return True
+    return False

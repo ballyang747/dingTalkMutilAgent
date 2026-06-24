@@ -31,6 +31,7 @@ class Settings(BaseSettings):
     milvus_collection_knowledge: str = "knowledge"
     milvus_collection_facts: str = "user_facts"
     memory_facts_enabled: bool = True
+    memory_auto_extract: bool = True
 
     # Obsidian / Vault
     obsidian_vault_path: str = "./vault"
