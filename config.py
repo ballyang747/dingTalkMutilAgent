@@ -48,6 +48,7 @@ class Settings(BaseSettings):
 
     # PII
     enable_pii_masking: bool = True
+    pii_use_gliner: bool = True  # GLiNER 语义补充（重，需 torch）；false 则纯正则（弱硬件部署建议 false）
     pii_model_path: str = "./models/gliner-pii-small-v1.0"
 
     # Security

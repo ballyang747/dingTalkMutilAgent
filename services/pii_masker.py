@@ -49,11 +49,16 @@ _JSON_RE = re.compile(r"^\s*[\{\[]")
 
 
 class PIIMasker:
-    def __init__(self, use_gliner: bool = False, gliner_model_path: str | None = None):
-        self.use_gliner = use_gliner
+    def __init__(self, use_gliner: bool = False, gliner_model_path: str | None = None,
+                 enabled: bool = True):
+        # When disabled, mask() is a no-op and GLiNER is never loaded — this is
+        # the path weak-hardware deploys take (ENABLE_PII_MASKING=false), so
+        # torch/GLiNER must not be imported at all.
+        self.enabled = enabled
+        self.use_gliner = use_gliner and enabled
         self.gliner_model_path = gliner_model_path
         self._gliner = None
-        if use_gliner:
+        if self.use_gliner:
             self._load_gliner()
 
     def _load_gliner(self):
@@ -69,8 +74,8 @@ class PIIMasker:
             self._gliner = None
 
     def mask(self, text: str, skip_json: bool = True) -> MaskingResult:
-        if not text:
-            return MaskingResult("", [], set())
+        if not self.enabled or not text:
+            return MaskingResult(text or "", [], set())
         if skip_json and _JSON_RE.match(text.strip()):
             return MaskingResult(text, [], set())
 
@@ -125,8 +130,15 @@ import functools
 
 
 @functools.lru_cache(maxsize=8)
-def get_pii_masker(model_path: str | None = None, use_gliner: bool = True) -> "PIIMasker":
+def get_pii_masker(model_path: str | None = None, use_gliner: bool | None = None) -> "PIIMasker":
+    """Build the PII masker from settings.
+
+    - ``ENABLE_PII_MASKING=false`` → no-op masker (no regex, no GLiNER, no torch).
+    - ``PII_USE_GLINER=false`` (masking on) → regex-only, GLiNER/torch not loaded.
+    """
     from config import get_settings
     s = get_settings()
     path = model_path or s.pii_model_path
-    return PIIMasker(use_gliner=use_gliner, gliner_model_path=path)
+    enabled = s.enable_pii_masking
+    gliner = s.pii_use_gliner if use_gliner is None else use_gliner
+    return PIIMasker(use_gliner=gliner, gliner_model_path=path, enabled=enabled)
