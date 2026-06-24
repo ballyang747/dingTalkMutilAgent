@@ -7,6 +7,7 @@ logger = logging.getLogger(__name__)
 
 SYSTEM_PROMPT = """你是意图分类器。根据用户消息输出 action:
 SEARCH_WEB (联网搜索), QUERY_TODO (查待办), WRITE_TODO (写待办),
+DELETE_TODO (删待办), UPDATE_TODO (改待办), COMPLETE_TODO (标记待办完成),
 SEARCH_KNOWLEDGE (查知识库), ANSWER (普通问答), PLAN (需多步规划)。
 以 JSON 格式输出结构化结果。"""
 

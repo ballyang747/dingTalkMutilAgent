@@ -2,7 +2,7 @@ from pydantic import BaseModel, Field
 
 
 class ReasonerOutput(BaseModel):
-    action: str = Field(description="SEARCH_WEB|QUERY_TODO|WRITE_TODO|SEARCH_KNOWLEDGE|ANSWER|PLAN")
+    action: str = Field(description="SEARCH_WEB|QUERY_TODO|WRITE_TODO|DELETE_TODO|UPDATE_TODO|COMPLETE_TODO|SEARCH_KNOWLEDGE|ANSWER|PLAN")
     intent: str = ""
     requires_planner: bool = False
     reasoning: str = ""

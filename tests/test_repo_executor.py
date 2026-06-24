@@ -172,3 +172,38 @@ def test_complete_todo_only_affects_todos_section(tmp_path):
     # schedule note untouched (no checkbox to flip)
     assert "- 2026-06-23 10:00 買牛奶" in body
     assert "- [x] [2026-06-23] 買牛奶" in body
+
+
+# --- Chinese month-day date + delete/complete extraction ---
+
+def test_relative_chinese_month_day():
+    assert parse_relative_date("6月27日", base=date(2026, 6, 23)) == date(2026, 6, 27)
+
+
+def test_extract_fields_chinese_date_and_delete_cmd():
+    from agents.executor.repo import _extract_fields
+    content, date_str = _extract_fields("刪除代辦信息 6月27日要和aa哥開會")
+    assert date_str == "6月27日"
+    assert "aa哥開會" in content
+    assert "刪除" not in content
+
+
+def test_delete_todo_extracts_from_user_input(tmp_path):
+    from agents.executor.repo import RepoExecutor
+    ex = RepoExecutor(vault_path=str(tmp_path), schedule_folder="日程")
+    # pre-existing entry stored under today (the old buggy write)
+    ex.write_todo(content="6月27日要和aa哥開會", date="2026-06-24", user_id="u1")
+    msg = ex.delete_todo(user_input="刪除代辦信息 6月27日要和aa哥開會", user_id="u1")
+    assert "刪除" in msg or "已" in msg
+    body = (tmp_path / "日程" / "2026-06.md").read_text(encoding="utf-8")
+    assert "aa哥開會" not in body
+
+
+def test_complete_todo_extracts_from_user_input(tmp_path):
+    from agents.executor.repo import RepoExecutor
+    ex = RepoExecutor(vault_path=str(tmp_path), schedule_folder="日程")
+    ex.write_todo(content="買牛奶", date="2026-06-23", user_id="u1")
+    msg = ex.complete_todo(user_input="完成待办 買牛奶", user_id="u1")
+    assert "完成" in msg
+    body = (tmp_path / "日程" / "2026-06.md").read_text(encoding="utf-8")
+    assert "- [x] [2026-06-23] 買牛奶" in body

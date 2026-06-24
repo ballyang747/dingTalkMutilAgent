@@ -8,6 +8,7 @@ WEEKDAYS = {"周一": 0, "周二": 1, "周三": 2, "周四": 3, "周五": 4, "�
 # specific first so "下周三" wins over "周三", ISO date before weekday, etc.).
 _DATE_PATTERNS = [
     r"\d{4}-\d{1,2}-\d{1,2}",
+    r"\d{1,2}月\d{1,2}日",
     r"下周[一二三四五六日天]",
     r"周[一二三四五六日天]",
     r"后[天日]",
@@ -19,7 +20,9 @@ _DATE_PATTERNS = [
 _CMD_PREFIXES = [
     "加入todo list", "加入待办", "添加待办", "加个待办", "新增待办",
     "写待办", "记录待办", "加入日程", "添加日程", "记录日程",
-    "加入todo", "记录", "加入", "todo",
+    "刪除代辦信息", "删除代办信息", "刪除待辦", "删除待办", "刪除代办", "删除代办",
+    "删掉待办", "完成待办", "完成代办", "标记完成", "标记已完成",
+    "加入todo", "记录", "刪除", "删除", "加入", "todo",
 ]
 
 
@@ -63,6 +66,9 @@ def parse_relative_date(text: str, base: date | None = None) -> date | None:
     m = re.fullmatch(r"(\d{4})-(\d{1,2})-(\d{1,2})", text)
     if m:
         return date(int(m[1]), int(m[2]), int(m[3]))
+    m = re.fullmatch(r"(\d{1,2})月(\d{1,2})日", text)
+    if m:
+        return date(base.year, int(m[1]), int(m[2]))
     if text in WEEKDAYS:
         target = WEEKDAYS[text]
         delta = (target - base.weekday()) % 7
@@ -170,6 +176,12 @@ class RepoExecutor:
         return "\n\n".join(hits) if hits else "未找到相关知识"
 
     def delete_todo(self, content="", date="", user_id="", **ctx):
+        if not content:
+            content, extracted_date = _extract_fields(ctx.get("user_input", ""))
+            if not date and extracted_date:
+                date = extracted_date
+        if not content:
+            return "未找到匹配条目"
         return self._remove_line(content, date, "## TODOs")
 
     def update_todo(self, content="", date="", new_content="", new_date="", user_id="", **ctx):
@@ -215,6 +227,12 @@ class RepoExecutor:
 
     def complete_todo(self, content="", date="", user_id="", **ctx):
         """Mark a TODO entry done: flip `- [ ]` to `- [x]` in the ## TODOs section."""
+        if not content:
+            content, extracted_date = _extract_fields(ctx.get("user_input", ""))
+            if not date and extracted_date:
+                date = extracted_date
+        if not content:
+            return "未找到匹配条目"
         d = parse_relative_date(date) if date else parse_relative_date("今天")
         f = self._month_file(d.isoformat())
         if not f.exists():
