@@ -91,3 +91,44 @@ def test_update_todo_no_match(tmp_path):
     ex = RepoExecutor(vault_path=str(tmp_path), oss=None)
     ex.write_todo(content="real", date="2026-06-23", user_id="u1")
     assert ex.update_todo(content="nope", date="2026-06-23", user_id="u1") == "未找到匹配条目"
+
+
+# --- write_todo / write_note fallback: extract content+date from user_input ---
+
+def test_extract_fields_strips_command_and_date():
+    from agents.executor.repo import _extract_fields
+    content, date_str = _extract_fields("加入todo list 我明天要開發新的項目")
+    assert date_str == "明天"
+    assert "開發新的項目" in content
+    assert "加入todo" not in content
+    assert "明天" not in content
+
+
+def test_extract_fields_iso_date():
+    from agents.executor.repo import _extract_fields
+    content, date_str = _extract_fields("记录 2026-07-01 完成报告")
+    assert date_str == "2026-07-01"
+    assert content == "完成报告"
+
+
+def test_extract_fields_no_date():
+    from agents.executor.repo import _extract_fields
+    content, date_str = _extract_fields("加入待办 买牛奶")
+    assert date_str == ""
+    assert content == "买牛奶"
+
+
+def test_write_todo_extracts_from_user_input_when_content_empty(tmp_path):
+    """The simple execute path passes user_input (not pre-parsed content/date);
+    write_todo must extract content + relative date from it."""
+    from agents.executor.repo import RepoExecutor
+    from datetime import date, timedelta
+    ex = RepoExecutor(vault_path=str(tmp_path), schedule_folder="日程")
+    msg = "已添加待办" in ex.write_todo(user_input="加入todo list 我明天要開發新的項目", user_id="u1")
+    assert msg
+    tomorrow = (date.today() + timedelta(days=1)).isoformat()
+    f = tmp_path / "日程" / f"{tomorrow[:7]}.md"
+    assert f.exists()
+    body = f.read_text(encoding="utf-8")
+    assert f"- [{tomorrow}]" in body
+    assert "開發新的項目" in body

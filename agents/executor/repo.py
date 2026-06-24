@@ -4,6 +4,50 @@ from pathlib import Path
 
 WEEKDAYS = {"周一": 0, "周二": 1, "周三": 2, "周四": 3, "周五": 4, "周六": 5, "周日": 6}
 
+# Date keywords extractable from free-form text (order matters: longest/most
+# specific first so "下周三" wins over "周三", ISO date before weekday, etc.).
+_DATE_PATTERNS = [
+    r"\d{4}-\d{1,2}-\d{1,2}",
+    r"下周[一二三四五六日天]",
+    r"周[一二三四五六日天]",
+    r"后[天日]",
+    r"明[天日]",
+    r"今[天日]",
+]
+
+# Leading command phrases to strip when extracting content from user_input.
+_CMD_PREFIXES = [
+    "加入todo list", "加入待办", "添加待办", "加个待办", "新增待办",
+    "写待办", "记录待办", "加入日程", "添加日程", "记录日程",
+    "加入todo", "记录", "加入", "todo",
+]
+
+
+def _extract_fields(user_input: str) -> tuple[str, str]:
+    """Extract (content, date_str) from a free-form instruction like
+    "加入todo list 我明天要開發新的項目". Used when the caller passes user_input
+    instead of pre-parsed content/date (the simple execute path).
+    """
+    if not user_input:
+        return "", ""
+    text = user_input.strip()
+    date_str = ""
+    for pat in _DATE_PATTERNS:
+        m = re.search(pat, text)
+        if m:
+            date_str = m.group()
+            break
+    # Strip the longest matching command prefix (case-insensitive).
+    lower = text.lower()
+    for cmd in sorted(_CMD_PREFIXES, key=len, reverse=True):
+        if lower.startswith(cmd.lower()):
+            text = text[len(cmd):]
+            break
+    if date_str:
+        text = text.replace(date_str, "")
+    text = re.sub(r"[\s,，:：]+", " ", text).strip(" ,，:：")
+    return text, date_str
+
 
 def parse_relative_date(text: str, base: date | None = None) -> date | None:
     if not text:
@@ -42,6 +86,12 @@ class RepoExecutor:
         return self.vault / self.schedule_folder / f"{iso_date[:7]}.md"
 
     def write_note(self, content="", date="", time="", user_id="", **ctx):
+        if not content:
+            content, extracted_date = _extract_fields(ctx.get("user_input", ""))
+            if not date and extracted_date:
+                date = extracted_date
+        if not content:
+            return "请提供日程内容"
         d = parse_relative_date(date) or parse_relative_date("今天")
         iso = d.isoformat()
         line = f"- {iso} {time or ''} {content}".strip()
@@ -64,6 +114,12 @@ class RepoExecutor:
         return f.read_text(encoding="utf-8")
 
     def write_todo(self, content="", date="", user_id="", **ctx):
+        if not content:
+            content, extracted_date = _extract_fields(ctx.get("user_input", ""))
+            if not date and extracted_date:
+                date = extracted_date
+        if not content:
+            return "请提供待办内容"
         d = parse_relative_date(date) or parse_relative_date("今天")
         iso = d.isoformat()
         f = self._month_file(iso)
