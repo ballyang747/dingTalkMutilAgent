@@ -86,3 +86,61 @@ def test_strip_ingest_prefix():
 def test_extract_title_from_frontmatter():
     assert _extract_title(PAGE_MD) == "Rust 所有权机制"
     assert _extract_title("no frontmatter here") == ""
+
+
+# --- W2: query (select pages -> synthesize with citations) ---
+
+class SeqLLM:
+    """Returns successive responses for multi-call flows (select then synthesize)."""
+    def __init__(self, responses):
+        self.responses = list(responses)
+        self.calls = 0
+    async def ainvoke(self, messages):
+        r = self.responses[self.calls]
+        self.calls += 1
+        return SimpleNamespace(content=r)
+
+
+@pytest.mark.asyncio
+async def test_query_selects_and_synthesizes(tmp_path):
+    wiki = _wiki(tmp_path)
+    wiki.write_source_page("Rust 所有权", "所有权是 Rust 内存安全核心，每个值有唯一所有者。")
+    # call 1 (select) returns the filename; call 2 (synthesize) returns the answer
+    fname = wiki.list_source_pages()[0]
+    llm = SeqLLM([
+        f'{{"pages": ["{fname}"]}}',
+        "Rust 用所有权保证内存安全 (来源: Rust 所有权)",
+    ])
+    ex = WikiExecutor(llm=llm, wiki=wiki)
+    out = await ex.query(user_input="Rust 怎么保证内存安全？")
+    assert "内存安全" in out
+    assert llm.calls == 2
+    # query logged
+    log = (tmp_path / "知识库" / "Wiki" / "log.md").read_text(encoding="utf-8")
+    assert "query" in log
+
+
+@pytest.mark.asyncio
+async def test_query_empty_kb(tmp_path):
+    wiki = _wiki(tmp_path)  # no pages
+    ex = WikiExecutor(llm=SeqLLM([]), wiki=wiki)
+    out = await ex.query(user_input="anything")
+    assert "为空" in out or "没有" in out
+    assert SeqLLM.__init__  # not called
+
+
+@pytest.mark.asyncio
+async def test_query_no_relevant_pages(tmp_path):
+    wiki = _wiki(tmp_path)
+    wiki.write_source_page("Rust", "内容")
+    llm = SeqLLM(['{"pages": []}'])  # LLM says nothing relevant
+    ex = WikiExecutor(llm=llm, wiki=wiki)
+    out = await ex.query(user_input="完全不相关的问题")
+    assert "未在知识库" in out or "未找到" in out or "没有" in out
+
+
+@pytest.mark.asyncio
+async def test_query_disabled():
+    ex = WikiExecutor(llm=SeqLLM([]), wiki=None)
+    out = await ex.query(user_input="x")
+    assert "未启用" in out

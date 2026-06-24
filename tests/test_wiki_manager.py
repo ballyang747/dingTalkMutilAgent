@@ -86,3 +86,38 @@ def test_index_and_log_sync_oss(tmp_path):
     keys = [k for k, _ in oss.put]
     assert any("index.md" in k for k in keys)
     assert any("log.md" in k for k in keys)
+
+
+# --- W2: read methods for query ---
+
+def test_read_index_returns_content(tmp_path):
+    w = _wiki(tmp_path)
+    w.ensure_layout()
+    w.update_index("2026-06-24-rust.md", "Rust 所有权")
+    text = w.read_index()
+    assert "Rust 所有权" in text
+
+
+def test_read_page_returns_content(tmp_path):
+    w = _wiki(tmp_path)
+    w.ensure_layout()
+    w.write_source_page("Rust", "正文内容这里")
+    pages = w.list_source_pages()
+    assert len(pages) == 1
+    text = w.read_page(pages[0])
+    assert "正文内容这里" in text
+
+
+def test_read_page_missing_returns_empty(tmp_path):
+    w = _wiki(tmp_path)
+    w.ensure_layout()
+    assert w.read_page("nonexistent.md") == ""
+
+
+def test_list_source_pages(tmp_path):
+    w = _wiki(tmp_path)
+    w.ensure_layout()
+    w.write_source_page("标题A", "内容A")
+    w.write_source_page("标题B", "内容B")
+    pages = w.list_source_pages()
+    assert len(pages) == 2

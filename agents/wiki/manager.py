@@ -91,6 +91,24 @@ class WikiManager:
         existing = self.log_path.read_text(encoding="utf-8") if self.log_path.exists() else ""
         self._write(self.log_path, existing + line)
 
+    # --- W2: read methods for query ---
+
+    def read_index(self) -> str:
+        return self.index_path.read_text(encoding="utf-8") if self.index_path.exists() else ""
+
+    def list_source_pages(self) -> list:
+        """Filenames in sources/ (not paths), sorted oldest-first."""
+        if not self.sources.exists():
+            return []
+        return sorted(p.name for p in self.sources.glob("*.md"))
+
+    def read_page(self, filename: str) -> str:
+        """Content of a source page by filename; '' if missing."""
+        path = self.sources / filename
+        if not path.exists():
+            return ""
+        return path.read_text(encoding="utf-8")
+
 
 _DEFAULT_SCHEMA = """# Wiki Manager 操作规范（LLM 只读，勿改）
 

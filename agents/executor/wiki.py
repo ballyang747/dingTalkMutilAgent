@@ -34,6 +34,28 @@ def _extract_title(page_md: str) -> str:
     return m.group(1).strip() if m else ""
 
 
+def _parse_json_pages(text: str) -> list:
+    """Parse the LLM's page-selection reply into a list of filenames.
+
+    Accepts {"pages": [...]} or a bare [...]. Returns [] on any failure.
+    """
+    import json
+    if not text:
+        return []
+    for opener, closer in (("{", "}"), ("[", "]")):
+        s, e = text.find(opener), text.rfind(closer)
+        if s >= 0 < e:
+            try:
+                obj = json.loads(text[s:e + 1])
+                if isinstance(obj, dict):
+                    obj = obj.get("pages", [])
+                if isinstance(obj, list):
+                    return [str(x).strip() for x in obj if x and str(x).strip()]
+            except Exception:
+                pass
+    return []
+
+
 SYSTEM_PROMPT = """你是知识库 Wiki 归档器。把用户给出的文章消化成一篇 Markdown 摘要页。
 
 输出格式（严格遵守）:
@@ -60,6 +82,25 @@ tags: [<3-5个标签>]
 - 关键点提炼事实，不要复述全文。
 - 可在正文中用 [[实体名]] 标注交叉引用。
 """
+
+
+SELECT_PROMPT = """你是知识库检索器。根据用户问题，从下面的 Wiki 目录中选出最相关的页面文件名（最多3个，按相关度排序）。
+
+Wiki 目录:
+{index}
+
+用户问题: {question}
+
+以 JSON 输出，形如 {{"pages": ["filename1.md", "filename2.md"]}}。没有相关页面则返回空数组 {{"pages": []}}。只输出 JSON。"""
+
+
+SYNTH_PROMPT = """根据以下 Wiki 页面内容回答用户问题。回答要基于页面事实，不要编造；在引用处用 (页面名) 标注来源。若页面内容不足以回答，说明缺什么。
+
+{pages_block}
+
+用户问题: {question}
+
+回答:"""
 
 
 class WikiExecutor:
@@ -96,3 +137,53 @@ class WikiExecutor:
         self._wiki.update_index(filename, title)
         self._wiki.append_log("ingest", f"归档 {title}")
         return f"已归档: {title}"
+
+    async def query(self, question="", user_input="", **ctx):
+        """W2: read index → LLM picks relevant pages → synthesize answer with citations.
+
+        Two LLM calls (select + synthesize). Best-effort: degrades to "未找到"
+        if the LLM picks nothing or the KB is empty.
+        """
+        if self._wiki is None:
+            return "Wiki 未启用"
+        q = (question or user_input or "").strip()
+        if not q:
+            return "请提出你的问题"
+        pages = self._wiki.list_source_pages()
+        if not pages:
+            return "知识库为空，先归档一些文章再用 query 查询"
+        # Step 1: LLM selects relevant pages from the index.
+        index = self._wiki.read_index()
+        try:
+            sel = await self._get_llm().ainvoke([
+                ("system", SELECT_PROMPT.format(index=index, question=q)),
+                ("human", q),
+            ])
+            sel_text = getattr(sel, "content", str(sel))
+            if isinstance(sel_text, list):
+                sel_text = " ".join(str(x) for x in sel_text)
+        except Exception as e:
+            logger.warning("wiki select failed: %s", e)
+            return "查询失败，请稍后重试"
+        # Validate filenames actually exist (LLM may hallucinate).
+        wanted = [f for f in _parse_json_pages(sel_text) if f in set(pages)]
+        if not wanted:
+            self._wiki.append_log("query", f"无相关页: {q[:40]}")
+            return "未在知识库中找到相关内容"
+        # Step 2: synthesize from the selected pages' content.
+        block = "\n\n".join(
+            f"=== {f} ===\n{self._wiki.read_page(f)}" for f in wanted
+        )
+        try:
+            ans = await self._get_llm().ainvoke([
+                ("system", SYNTH_PROMPT.format(pages_block=block, question=q)),
+                ("human", q),
+            ])
+            text = getattr(ans, "content", str(ans))
+            if isinstance(text, list):
+                text = " ".join(str(x) for x in text)
+        except Exception as e:
+            logger.warning("wiki synthesize failed: %s", e)
+            return "查询失败，请稍后重试"
+        self._wiki.append_log("query", f"命中 {len(wanted)} 页: {q[:40]}")
+        return text
