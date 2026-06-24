@@ -43,6 +43,12 @@ def _strip_frontmatter(page_md: str) -> str:
     return text[end + 4:].lstrip("\n")
 
 
+def _first_heading(page_md: str) -> str:
+    """First `# heading` in the doc, for title derivation when no frontmatter."""
+    m = re.search(r'^#\s+(.+?)\s*$', page_md or "", re.MULTILINE)
+    return m.group(1).strip() if m else ""
+
+
 def _slugify(title: str) -> str:
     """Make a filesystem-safe filename fragment from a title.
 
@@ -136,6 +142,20 @@ class WikiManager:
         if not path.exists():
             return ""
         return path.read_text(encoding="utf-8")
+
+    def import_page(self, content: str, title: str = None, source: str = "手动导入") -> str:
+        """Import an existing .md as a source page — NO LLM, no summarization.
+
+        For bulk-moving an existing knowledge base into the Wiki: writes the
+        page as-is (adds frontmatter only if missing), updates index.md, and
+        syncs to OSS. Title is derived from frontmatter → first `# heading` →
+        the ``title`` arg. Returns the filename.
+        """
+        if title is None:
+            title = _extract_title(content) or _first_heading(content) or "导入文档"
+        fname = self.write_source_page(title, content, source=source)
+        self.update_index(fname, title)
+        return fname
 
     # --- W3: lint (deterministic health check, no LLM) ---
 

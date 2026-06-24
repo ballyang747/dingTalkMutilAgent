@@ -197,3 +197,38 @@ def test_lint_empty_kb(tmp_path):
     w = _wiki(tmp_path); w.ensure_layout()
     issues = w.lint()
     assert len(issues) == 1 and issues[0].category == "empty"
+
+
+# --- import existing pages (no LLM, bulk move into Wiki + OSS) ---
+
+def test_import_page_writes_and_indexes(tmp_path):
+    w = _wiki(tmp_path); w.ensure_layout()
+    fname = w.import_page("这是一篇已有文档的正文内容，足够长。" * 2, title="AWS EC2 笔记")
+    # page written with frontmatter
+    text = (tmp_path / "知识库" / "Wiki" / "sources" / fname).read_text(encoding="utf-8")
+    assert "AWS EC2 笔记" in text
+    # index updated
+    assert "AWS EC2 笔记" in w.read_index()
+
+
+def test_import_page_derives_title_from_heading(tmp_path):
+    w = _wiki(tmp_path); w.ensure_layout()
+    fname = w.import_page("# S3 存储类\n\n正文内容足够长。" * 2)
+    text = (tmp_path / "知识库" / "Wiki" / "sources" / fname).read_text(encoding="utf-8")
+    assert "S3 存储类" in text
+
+
+def test_import_page_preserves_existing_frontmatter(tmp_path):
+    w = _wiki(tmp_path); w.ensure_layout()
+    content = "---\ntitle: 已有标题\nsource: 我的博客\n---\n\n正文内容足够长。" * 2
+    fname = w.import_page(content)
+    text = (tmp_path / "知识库" / "Wiki" / "sources" / fname).read_text(encoding="utf-8")
+    assert "已有标题" in text
+    assert "我的博客" in text  # original frontmatter kept
+
+
+def test_import_page_syncs_oss(tmp_path):
+    oss = FakeOSS()
+    w = _wiki(tmp_path, oss=oss); w.ensure_layout()
+    w.import_page("正文内容足够长。" * 2, title="X")
+    assert any(k.startswith("wiki/sources/") for k, _ in oss.put)
