@@ -280,3 +280,35 @@ def test_ensure_collection_creates_index_for_existing_collection():
     store.ensure_collection()
     assert client.create_index_calls == 1
     assert client.loaded is True
+
+
+# --- regression: pymilvus 3.0 create_index needs an IndexParams object ---
+
+class IndexParamsCapturingClient:
+    """pymilvus 3.0 create_index requires `index_params` (an IndexParams
+    object), NOT index_type/metric_type kwargs (which it silently ignores)."""
+    def __init__(self):
+        self.loaded = False
+        self.create_index_calls = 0
+        self.index_params = None
+    def has_collection(self, name):
+        return False
+    def create_collection(self, collection_name, schema=None, **kw):
+        pass
+    def create_index(self, collection_name=None, index_params=None, **kw):
+        self.create_index_calls += 1
+        self.index_params = index_params
+    def load_collection(self, collection_name, **kw):
+        self.loaded = True
+
+
+def test_ensure_collection_passes_index_params_object():
+    """pymilvus 3.0 silently ignores index_type/metric_type kwargs and creates
+    no index, so load_collection fails with 'index not found'. Must pass an
+    IndexParams object built via prepare_index_params().add_index()."""
+    client = IndexParamsCapturingClient()
+    store = MilvusStore(collection="c", client=client, embedding=FakeEmbed())
+    store.ensure_collection()
+    assert client.create_index_calls == 1
+    assert client.index_params is not None
+    assert client.loaded is True

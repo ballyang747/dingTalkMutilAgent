@@ -32,6 +32,24 @@ def _decay_half_life_days() -> float:
         return 7.0
 
 
+def _ensure_vector_index(c, collection_name: str):
+    """Create the embedding vector index if missing. Idempotent.
+
+    pymilvus 3.0 changed ``create_index`` to require an ``IndexParams`` object
+    (built via ``MilvusClient.prepare_index_params().add_index(...)``); passing
+    ``index_type``/``metric_type`` as kwargs is silently ignored and creates
+    no index, which makes ``load_collection`` fail with "index not found".
+    """
+    from pymilvus import MilvusClient
+    index_params = MilvusClient.prepare_index_params()
+    index_params.add_index(field_name="embedding", index_type="AUTOINDEX", metric_type="COSINE")
+    try:
+        c.create_index(collection_name=collection_name, index_params=index_params)
+    except Exception as e:
+        # Index already exists, or client doesn't support it — safe to ignore.
+        logger.debug("create_index skipped: %s", e)
+
+
 def _parse_hits(results) -> list:
     """Normalize pymilvus search results into a list of field dicts.
 
@@ -91,12 +109,7 @@ class MilvusStore:
             logger.warning("load_collection failed (search may return empty): %s", e)
 
     def _ensure_index(self, c):
-        try:
-            c.create_index(collection_name=self.collection, field_name="embedding",
-                           index_type="AUTOINDEX", metric_type="COSINE")
-        except Exception as e:
-            # Index already exists, or client doesn't support it — safe to ignore.
-            logger.debug("create_index skipped: %s", e)
+        _ensure_vector_index(c, self.collection)
 
     def _create(self, c):
         from pymilvus import CollectionSchema, FieldSchema, DataType

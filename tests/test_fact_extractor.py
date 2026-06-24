@@ -58,3 +58,38 @@ def test_system_prompt_contains_json_keyword():
     """DashScope json_mode requires the literal word 'json' in the messages."""
     from agents.fact_extractor import SYSTEM_PROMPT
     assert "json" in SYSTEM_PROMPT.lower()
+
+
+@pytest.mark.asyncio
+async def test_extract_handles_bare_list_result():
+    """DashScope sometimes returns the bare list for a single-field schema
+    instead of {"facts": [...]}; extract must coerce it."""
+    llm = FakeLLM(["喜欢 python"])
+    facts = await FactExtractor(llm=llm).extract("msg")
+    assert facts == ["喜欢 python"]
+
+
+@pytest.mark.asyncio
+async def test_extract_handles_empty_list_result():
+    llm = FakeLLM([])
+    facts = await FactExtractor(llm=llm).extract("msg")
+    assert facts == []
+
+
+@pytest.mark.asyncio
+async def test_extract_falls_back_to_json_on_validation_error():
+    """When with_structured_output raises (DashScope returned a bare list the
+    parser can't validate), fall back to a plain ainvoke + JSON parse."""
+    from types import SimpleNamespace
+
+    class StructFailLLM:
+        def with_structured_output(self, schema):
+            class _Bound:
+                async def ainvoke(self, messages):
+                    raise ValueError("1 validation error for FactExtraction")
+            return _Bound()
+        async def ainvoke(self, messages):
+            return SimpleNamespace(content='["喜欢 python", "团队用飞书"]')
+
+    facts = await FactExtractor(llm=StructFailLLM()).extract("msg")
+    assert facts == ["喜欢 python", "团队用飞书"]

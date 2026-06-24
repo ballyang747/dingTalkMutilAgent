@@ -8,7 +8,7 @@ keyed by user_id so they survive across conversations. ``client`` and
 import logging
 from datetime import datetime, timezone
 
-from agents.memory.milvus_store import _escape_filter_value, _parse_hits
+from agents.memory.milvus_store import _escape_filter_value, _parse_hits, _ensure_vector_index
 
 logger = logging.getLogger(__name__)
 
@@ -43,11 +43,7 @@ class UserFactStore:
             logger.warning("load_collection failed (search may return empty): %s", e)
 
     def _ensure_index(self, c):
-        try:
-            c.create_index(collection_name=self.collection, field_name="embedding",
-                           index_type="AUTOINDEX", metric_type="COSINE")
-        except Exception as e:
-            logger.debug("create_index skipped: %s", e)
+        _ensure_vector_index(c, self.collection)
 
     def _create(self, c):
         from pymilvus import CollectionSchema, FieldSchema, DataType

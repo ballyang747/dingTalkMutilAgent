@@ -6,6 +6,7 @@ skills, identity, long-term goals). The graph then dedupes them against
 existing user facts and stores the new ones — so the bot builds up long-term
 memory without the user having to say "记住…".
 """
+import json
 import logging
 
 from pydantic import BaseModel, Field
@@ -27,6 +28,53 @@ SYSTEM_PROMPT = """你从用户消息中抽取值得长期记忆的事实（用�
 以 JSON 格式输出结构化结果。"""
 
 
+def _coerce_facts(result) -> list[str]:
+    """Normalize whatever the LLM returned into a clean list of fact strings.
+
+    Tolerates: FactExtraction object, a bare list (DashScope sometimes returns
+    the inner array for a single-field schema), or a dict with a ``facts`` key.
+    """
+    if isinstance(result, FactExtraction):
+        raw = result.facts
+    elif isinstance(result, list):
+        raw = result
+    elif isinstance(result, dict):
+        raw = result.get("facts", [])
+    else:
+        raw = []
+    return [str(f).strip() for f in raw if f and str(f).strip()]
+
+
+def _parse_json_facts(text: str) -> list[str]:
+    """Best-effort JSON parse of a plain-LLM reply into fact strings.
+
+    Handles ``{"facts": [...]}``, a bare ``[...]`` array, and text with
+    surrounding prose. Returns [] on any parse failure.
+    """
+    if not text:
+        return []
+    # try object form first
+    start, end = text.find("{"), text.rfind("}")
+    if start >= 0 < end:
+        try:
+            obj = json.loads(text[start:end + 1])
+            if isinstance(obj, dict):
+                return [str(f).strip() for f in obj.get("facts", []) if f and str(f).strip()]
+            if isinstance(obj, list):
+                return [str(f).strip() for f in obj if f and str(f).strip()]
+        except Exception:
+            pass
+    # try bare array form
+    s, e = text.find("["), text.rfind("]")
+    if s >= 0 < e:
+        try:
+            arr = json.loads(text[s:e + 1])
+            return [str(f).strip() for f in arr if f and str(f).strip()]
+        except Exception:
+            pass
+    return []
+
+
 class FactExtractor:
     def __init__(self, llm=None):
         self._llm = llm
@@ -42,16 +90,23 @@ class FactExtractor:
         if not user_input or not user_input.strip():
             return []
         messages = [("system", SYSTEM_PROMPT), ("human", user_input)]
+        llm = self._get_llm()
         try:
-            bound = self._get_llm().with_structured_output(FactExtraction)
+            bound = llm.with_structured_output(FactExtraction)
             result = await bound.ainvoke(messages)
+            # Some providers return a bare list for a single-field schema.
+            return _coerce_facts(result)
         except Exception as e:
-            logger.warning("fact extraction failed: %s", e)
+            # with_structured_output can raise when the model returns something
+            # the parser can't validate (e.g. a bare list). Fall back to a plain
+            # ainvoke + JSON parse so extraction degrades gracefully.
+            logger.warning("fact extraction structured failed, trying JSON fallback: %s", e)
+        try:
+            resp = await llm.ainvoke(messages)
+            text = getattr(resp, "content", str(resp))
+            if isinstance(text, list):
+                text = " ".join(str(x) for x in text)
+            return _parse_json_facts(text)
+        except Exception as e:
+            logger.warning("fact extraction fallback failed: %s", e)
             return []
-        if isinstance(result, FactExtraction):
-            raw = result.facts
-        elif isinstance(result, dict):
-            raw = result.get("facts", [])
-        else:
-            raw = []
-        return [f.strip() for f in raw if f and f.strip()]
