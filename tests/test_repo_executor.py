@@ -207,3 +207,17 @@ def test_complete_todo_extracts_from_user_input(tmp_path):
     assert "完成" in msg
     body = (tmp_path / "日程" / "2026-06.md").read_text(encoding="utf-8")
     assert "- [x] [2026-06-23] 買牛奶" in body
+
+
+def test_complete_todo_strips_done_prefix(tmp_path):
+    """'已完成todo X' must route to complete (not write) and match the stored X."""
+    from agents.executor.repo import RepoExecutor, _extract_fields
+    content, date_str = _extract_fields("已完成todo 6月27日要和aa哥開會")
+    assert "已完成todo" not in content
+    assert "aa哥開會" in content
+    ex = RepoExecutor(vault_path=str(tmp_path), schedule_folder="日程")
+    ex.write_todo(content="6月27日要和aa哥開會", date="2026-06-24", user_id="u1")
+    msg = ex.complete_todo(user_input="已完成todo 6月27日要和aa哥開會", user_id="u1")
+    assert "完成" in msg
+    body = (tmp_path / "日程" / "2026-06.md").read_text(encoding="utf-8")
+    assert "- [x] [2026-06-24] 6月27日要和aa哥開會" in body
