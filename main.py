@@ -6,8 +6,11 @@ from contextlib import asynccontextmanager
 
 from fastapi import FastAPI
 
-# Silence LangSmith tracing noise (403 spam) unless explicitly enabled.
-os.environ.setdefault("LANGSMITH_TRACING", "false")
+# Disable LangSmith tracing — an invalid LANGSMITH_API_KEY makes every LLM
+# call fire a 403 POST to api.smith.langchain.com (noise + latency). This must
+# run before any langchain import. To re-enable: set a valid LANGSMITH_API_KEY
+# in .env and delete this line.
+os.environ["LANGSMITH_TRACING"] = "false"
 
 
 def configure_logging():
