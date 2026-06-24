@@ -84,7 +84,7 @@ ding_talk_helper/
 │       └── embedding.py
 ├── services/{pii_masker,security,oss_client}.py
 ├── dingtalk/client.py        # Stream 客户端
-├── tests/                    # 198 单元测试 + 3 集成测试（默认跳过）
+├── tests/                    # 212 单元测试 + 3 集成测试（默认跳过）
 ├── config.py / main.py
 ├── requirements.txt / pytest.ini
 └── docs/                     # 设计文档与实现计划
@@ -170,7 +170,7 @@ python -m uvicorn main:app --reload
 
 ## Wiki 知识库使用
 
-Wiki 是 LLM Wiki 模式的知识归档子系统：把用户粘贴的文章消化成结构化摘要页，自动维护目录与时间线，OSS 多端同步；并可基于已归档内容回答提问。当前为 **Phase W1+W2**（ingest 归档 + query 查询），lint 留待 W3。
+Wiki 是 LLM Wiki 模式的知识归档子系统：把用户粘贴的文章消化成结构化摘要页，自动维护目录与时间线，OSS 多端同步；并可基于已归档内容回答提问、做健康检查。**W1+W2+W3 完成**（ingest + query + lint）。
 
 ### 归档文章（ingest）
 
@@ -209,6 +209,38 @@ wiki 里有没有讲内存安全的
 - 知识库为空 → "知识库为空，先归档一些文章"
 - LLM 选不到相关页 → "未在知识库中找到相关内容"
 - LLM 返回不存在的文件名 → 自动过滤（防幻觉）
+
+### 健康检查（lint）
+
+让机器人给知识库做个体检，Router 识别为 `WIKI_LINT`：
+
+```
+检查一下知识库健康
+wiki 体检
+```
+
+机器人做**确定性结构检查**（无 LLM，秒回），返回问题列表 + 修复建议：
+
+| 检查项 | 说明 |
+|---|---|
+| `empty` | 知识库无任何页面 |
+| `missing_frontmatter` | 页面缺 YAML frontmatter |
+| `missing_title` | frontmatter 缺 title |
+| `short_page` | 正文 <30 字 |
+| `unindexed` | 页面未出现在 index.md |
+| `stale_index` | index 指向不存在的文件 |
+| `duplicate_title` | 多个页面标题重复 |
+
+示例输出：
+```
+Wiki 健康检查（共 5 个页面，发现 2 个问题：1 错误 / 1 警告）：
+[错误] missing_title [2026-06-24-x.md] — frontmatter 缺少 title
+  修复: 在 frontmatter 加 title: <标题>
+[警告] unindexed [2026-06-24-y.md] — 页面未出现在 index.md
+  修复: 调用 update_index 或重新归档
+```
+
+> LLM 矛盾检测（语义层面）未做——重且不稳，留后续。
 
 ### 生成的页面长这样
 
@@ -254,12 +286,12 @@ vault/知识库/Wiki/
 - **归档正文要够长**（≥20 字）。太短会被拒："请提供要归档的文章内容"。
 - **Router 自动识别意图**——ingest/query 不用关键字也能触发，但带前缀更稳。
 - 归档 1 次 LLM 调用（~10s）；查询 2 次（~20s），都在钉钉 60s 窗口内。
-- W1+W2 只生成摘要页 + 索引 + 查询；**不建实体图谱、不做交叉引用反向维护、不做 lint 健康检查**（留 W3）。
+- W1+W2+W3 完成：归档 + 查询 + 健康检查；**不建实体图谱、不做交叉引用反向维护、不做 LLM 矛盾检测**（留后续）。
 - 旧的 `查知识库 <关键词>`（SEARCH_KNOWLEDGE）仍是关键词检索；`WIKI_QUERY` 是 LLM 合成回答，更强但更慢。
 
 ## 当前状态与限制
 
-- ✅ **198 个单元测试通过**（PII / Security / OSS / Milvus / Router / Dispatcher / Planner / Executors / Graph / DingTalk Client / 记忆格式化 / 事实抽取 / 摘要 / 用户事实存储 / LLM 配置 / Wiki）
+- ✅ **212 个单元测试通过**（PII / Security / OSS / Milvus / Router / Dispatcher / Planner / Executors / Graph / DingTalk Client / 记忆格式化 / 事实抽取 / 摘要 / 用户事实存储 / LLM 配置 / Wiki）
 - ✅ **记忆模块 MVP 功能完整并经真机验证**（2026-06-24）：对话历史按时间召回、跨会话 user_id 召回、长期事实（自动抽取+显式工具+上下文注入）、重要性×时效重排、滚动摘要、多轮对话上下文（ANSWER 路径带历史）
 - ✅ **应用已验证可启动并端到端跑通**（2026-06-24）：uvicorn 启动、钉钉 Stream 连接、search_web 联网回答、多轮对话总结、长期事实存储与召回全部 live 验证
 - ✅ **pymilvus 3.0 全部适配**：`create_collection` 传显式 schema（避免 auto-schema 要 dimension）、`create_index` 用 `IndexParams`（旧 kwargs 被静默忽略）、`load_collection`、Hit 按 `entity` 解析、插入后 `flush()` 让标量 query 可见、`list_indexes` 判重避免重复建索引
