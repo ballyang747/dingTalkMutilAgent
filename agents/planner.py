@@ -7,7 +7,7 @@ logger = logging.getLogger(__name__)
 
 PLANNER_PROMPT = """你是任务规划器。把用户请求分解为 steps，每个 step 有 id/tool/args/depends_on/reason。
 可用 tool: search_web, read_note, write_note, query_todo, write_todo, delete_todo,
-update_todo, delete_note, search_knowledge, recall, store, answer。
+update_todo, complete_todo, delete_note, search_knowledge, recall, store, answer。
 有副作用的写入(写日程/待办)设 risk_level=medium 且 requires_confirmation=false（MVP 自动执行）。
 以 JSON 格式输出结构化 PlannerOutput。"""
 

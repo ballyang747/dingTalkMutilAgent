@@ -130,5 +130,45 @@ def test_write_todo_extracts_from_user_input_when_content_empty(tmp_path):
     f = tmp_path / "日程" / f"{tomorrow[:7]}.md"
     assert f.exists()
     body = f.read_text(encoding="utf-8")
-    assert f"- [{tomorrow}]" in body
+    assert f"- [ ] [{tomorrow}]" in body
     assert "開發新的項目" in body
+
+
+# --- A: checkbox template for todos ---
+
+def test_write_todo_uses_checkbox_template(tmp_path):
+    from agents.executor.repo import RepoExecutor
+    ex = RepoExecutor(vault_path=str(tmp_path), schedule_folder="日程")
+    ex.write_todo(content="開發新的項目", date="2026-06-25", user_id="u1")
+    body = (tmp_path / "日程" / "2026-06.md").read_text(encoding="utf-8")
+    assert "- [ ] [2026-06-25] 開發新的項目" in body
+
+
+def test_complete_todo_marks_done(tmp_path):
+    from agents.executor.repo import RepoExecutor
+    ex = RepoExecutor(vault_path=str(tmp_path), schedule_folder="日程")
+    ex.write_todo(content="買牛奶", date="2026-06-23", user_id="u1")
+    msg = ex.complete_todo(content="買牛奶", date="2026-06-23", user_id="u1")
+    assert "完成" in msg
+    body = (tmp_path / "日程" / "2026-06.md").read_text(encoding="utf-8")
+    assert "- [x] [2026-06-23] 買牛奶" in body
+    assert "- [ ] [2026-06-23] 買牛奶" not in body
+
+
+def test_complete_todo_no_match(tmp_path):
+    from agents.executor.repo import RepoExecutor
+    ex = RepoExecutor(vault_path=str(tmp_path), schedule_folder="日程")
+    ex.write_todo(content="real", date="2026-06-23", user_id="u1")
+    assert ex.complete_todo(content="nope", date="2026-06-23", user_id="u1") == "未找到匹配条目"
+
+
+def test_complete_todo_only_affects_todos_section(tmp_path):
+    from agents.executor.repo import RepoExecutor
+    ex = RepoExecutor(vault_path=str(tmp_path), schedule_folder="日程")
+    ex.write_note(content="買牛奶", date="2026-06-23", time="10:00", user_id="u1")
+    ex.write_todo(content="買牛奶", date="2026-06-23", user_id="u1")
+    ex.complete_todo(content="買牛奶", date="2026-06-23", user_id="u1")
+    body = (tmp_path / "日程" / "2026-06.md").read_text(encoding="utf-8")
+    # schedule note untouched (no checkbox to flip)
+    assert "- 2026-06-23 10:00 買牛奶" in body
+    assert "- [x] [2026-06-23] 買牛奶" in body

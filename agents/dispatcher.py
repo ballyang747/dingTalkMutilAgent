@@ -11,6 +11,7 @@ class Dispatcher:
         "write_todo": ("repo", "write_todo"),
         "delete_todo": ("repo", "delete_todo"),
         "update_todo": ("repo", "update_todo"),
+        "complete_todo": ("repo", "complete_todo"),
         "delete_note": ("repo", "delete_note"),
         "recall": ("memory", "recall"),
         "store": ("memory", "store"),

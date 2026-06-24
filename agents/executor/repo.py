@@ -127,7 +127,7 @@ class RepoExecutor:
         body = f.read_text(encoding="utf-8") if f.exists() else ""
         if "## TODOs" not in body:
             body += "\n## TODOs\n"
-        body += f"- [{iso}] {content}\n"
+        body += f"- [ ] [{iso}] {content}\n"
         f.write_text(body, encoding="utf-8")
         if self.oss and self.oss.available:
             try:
@@ -196,7 +196,7 @@ class RepoExecutor:
                 out.append(ln)
                 continue
             if in_section and ln.startswith("- [") and content in ln:
-                out.append(f"- [{new_iso}] {target_content}")
+                out.append(f"- [ ] [{new_iso}] {target_content}")
                 updated = True
                 continue
             out.append(ln)
@@ -212,6 +212,40 @@ class RepoExecutor:
 
     def delete_note(self, content="", date="", time="", user_id="", **ctx):
         return self._remove_line(content, date)
+
+    def complete_todo(self, content="", date="", user_id="", **ctx):
+        """Mark a TODO entry done: flip `- [ ]` to `- [x]` in the ## TODOs section."""
+        d = parse_relative_date(date) if date else parse_relative_date("今天")
+        f = self._month_file(d.isoformat())
+        if not f.exists():
+            return "未找到匹配条目"
+        lines = f.read_text(encoding="utf-8").splitlines()
+        out = []
+        in_section = False
+        updated = False
+        for ln in lines:
+            if ln.strip() == "## TODOs":
+                in_section = True
+                out.append(ln)
+                continue
+            if ln.startswith("## ") and ln.strip() != "## TODOs":
+                in_section = False
+                out.append(ln)
+                continue
+            if in_section and ln.startswith("- [ ]") and content in ln:
+                out.append(ln.replace("- [ ]", "- [x]", 1))
+                updated = True
+                continue
+            out.append(ln)
+        if not updated:
+            return "未找到匹配条目"
+        f.write_text("\n".join(out) + "\n", encoding="utf-8")
+        if self.oss and self.oss.available:
+            try:
+                self.oss.put_object(f"schedule/{f.name}", f.read_bytes())
+            except Exception:
+                pass
+        return f"已完成: {content}"
 
     def _remove_line(self, content, date, marker=None):
         d = parse_relative_date(date) if date else parse_relative_date("今天")
