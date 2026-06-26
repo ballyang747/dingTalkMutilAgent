@@ -1,0 +1,64 @@
+# DingTalk Helper — Lite 版(无 GLiNER / 无 torch)
+# 适用:弱硬件、云主机、不需要语义 PII 脱敏(纯正则即可)。
+# 镜像约 800MB,构建快。
+#
+# ⚠️ 所有配置走 .env(通过 compose 的 env_file 注入)。
+#    此镜像未装 torch/gliner,务必在 .env 里设 PII_USE_GLINER=false,
+#    否则启动时会尝试 import gliner 而报 ModuleNotFoundError。
+FROM python:3.11-slim
+
+ENV TZ=Asia/Shanghai \
+    LANG=C.UTF-8 \
+    PYTHONUNBUFFERED=1 \
+    PYTHONDONTWRITEBYTECODE=1 \
+    PIP_NO_CACHE_DIR=1 \
+    PIP_DISABLE_PIP_VERSION_CHECK=1
+
+# 运行时依赖:
+#   curl  — healthcheck
+#   tini  — PID 1 信号处理
+#   gosu  — entrypoint 里降权到 appuser(比 su/sudo 干净,不残留 sh 进程)
+RUN apt-get update && apt-get install -y --no-install-recommends \
+        ca-certificates \
+        curl \
+        tini \
+        gosu \
+    && rm -rf /var/lib/apt/lists/*
+
+WORKDIR /app
+
+# ★ 老 CPU 兼容:服务器 CPU 不支持 x86-64-v2,而 NumPy 2.x 的 wheel 用 v2 baseline
+#   会报 "NumPy was built with baseline optimizations: (X86_V2) but your machine
+#   doesn't support: (X86_V2)"。用 constraints 锁 numpy<2(1.26.x 无此检查)。
+RUN echo "numpy<2" > /tmp/constraints.txt
+
+COPY requirements-lite.txt .
+RUN pip install -c /tmp/constraints.txt -r requirements-lite.txt \
+        -i https://pypi.tuna.tsinghua.edu.cn/simple
+
+# 复制项目源码(Dockerfile.lite.dockerignore 会排除 models/data/vault/tests 等)
+COPY . .
+
+# 入口脚本:以 root 启动 → chown 挂载目录 → gosu 降到 appuser 执行 CMD
+# sed 去 CRLF:脚本在 Windows 上编辑可能带 \r,会导致容器内 "/bin/sh^M: bad interpreter"
+COPY docker-entrypoint.sh /app/docker-entrypoint.sh
+RUN sed -i 's/\r$//' /app/docker-entrypoint.sh && chmod +x /app/docker-entrypoint.sh
+
+# 运行时目录(SQLite checkpointer / Obsidian vault),生产用 volume 覆盖
+RUN mkdir -p /app/data /app/vault
+
+# 创建非 root 用户(但不在 Dockerfile 里 USER 切换 —— 由 entrypoint 用 gosu 降权,
+# 这样启动时才能以 root 身份 chown 挂载目录)
+RUN useradd -m -u 1000 appuser && chown -R appuser:appuser /app
+# 注意:不设 USER appuser,容器以 root 启动,entrypoint 完成降权。
+
+EXPOSE 8000
+
+HEALTHCHECK --interval=30s --timeout=5s --start-period=30s --retries=3 \
+    CMD curl -fsS http://127.0.0.1:8000/health || exit 1
+
+# tini(PID 1)→ entrypoint(chown + 降权)→ CMD(uvicorn,以 appuser 运行)
+ENTRYPOINT ["/usr/bin/tini", "--", "/app/docker-entrypoint.sh"]
+
+# 单 worker 必须:应用内存里维护 _conv_locks 和 memoized _components
+CMD ["uvicorn", "main:app", "--host", "0.0.0.0", "--port", "8000", "--workers", "1"]

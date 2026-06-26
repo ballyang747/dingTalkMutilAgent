@@ -1,0 +1,60 @@
+# 这是 Dockerfile.lite 专属的 dockerignore(BuildKit 自动按
+# <DockerfileName>.dockerignore 匹配),会完全替代根 .dockerignore。
+# 相比根 .dockerignore,这里额外排除 models/ —— lite 版不装 torch/gliner,
+# 862MB 的 GLiNER 模型不该进镜像。
+
+# 版本控制 / 缓存
+.git
+.gitignore
+.github
+__pycache__
+*.pyc
+*.pyo
+*.pyd
+.pytest_cache
+.mypy_cache
+.ruff_cache
+.egg-info
+*.egg-info
+
+# 虚拟环境
+.venv
+venv
+env
+
+# IDE / 工具
+.idea
+.vscode
+.claude
+.superpowers
+
+# 文档
+docs
+*.md
+SPEC.md
+TDD_TEST_PLAN.md
+pii-masking-design.md
+planner-p1-handoff.md
+
+# 测试
+tests
+pytest.ini
+
+# 机密 —— 通过 env_file 注入,不烤进镜像
+.env
+.env.example
+
+# 运行时数据 —— 通过 volume 挂载
+data
+vault
+
+# ★ lite 版额外排除:GLiNER 模型(862MB),不用进镜像
+models
+
+# Docker 自身
+Dockerfile
+Dockerfile.lite
+.dockerignore
+Dockerfile.lite.dockerignore
+docker-compose.yml
+docker-compose.lite.yml

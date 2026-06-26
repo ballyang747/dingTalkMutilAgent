@@ -1,0 +1,39 @@
+# DingTalk Helper — Lite 版容器化运行(无 GLiNER/torch)
+# 启动:  docker compose -f docker-compose.lite.yml up -d --build
+# 日志:  docker compose -f docker-compose.lite.yml logs -f
+# 重建:  docker compose -f docker-compose.lite.yml up -d --build
+# 停止:  docker compose -f docker-compose.lite.yml down
+#
+# ⚠️ 所有配置走 .env(含 PII_USE_GLINER=false / MILVUS_HOST 等)。
+#    确保 .env 里 PII_USE_GLINER=false,否则镜像没有 torch/gliner 会启动失败。
+#
+# 注:不设 init: true —— Dockerfile 已用 tini 作 ENTRYPOINT/PID 1,
+#     再开 init: true 会让 Docker 注入自己的 init,tini 退居 PID 2 并报警告。
+services:
+  dingtalk:
+    build:
+      context: .
+      dockerfile: Dockerfile.lite
+    image: dingtalk-bot:lite
+    container_name: dingtalk-lite
+    restart: unless-stopped
+    env_file:
+      - .env                       # 唯一配置源:所有变量从这里读
+    ports:
+      - "8000:8000"
+    volumes:
+      - ./data:/app/data           # SQLite checkpointer 持久化
+      - ./vault:/app/vault         # Obsidian 笔记
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:8000/health"]
+      interval: 30s
+      timeout: 5s
+      start_period: 30s
+      retries: 3
+    logging:
+      driver: json-file
+      options:
+        max-size: "50m"
+        max-file: "5"

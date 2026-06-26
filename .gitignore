@@ -1,8 +1,66 @@
+# ── Python ──────────────────────────────────────────────
 __pycache__/
-*.pyc
+*.py[cod]
+*$py.class
+*.so
+*.egg
+*.egg-info/
+.eggs/
+build/
+dist/
+develop-eggs/
+
+# ── 虚拟环境 ────────────────────────────────────────────
+.venv/
+venv/
+env/
+ENV/
+
+# ── 测试 / 类型 / lint 缓存 ─────────────────────────────
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+.coverage.*
+htmlcov/
+.tox/
+
+# ── 机密(.env 只在本地,.env.example 可入库) ────────────
 .env
-*.sqlite
+.env.local
+.env.*.local
+*.pem
+*.key
+
+# ── 运行时数据(通过 volume 挂载,不入库) ────────────────
 data/
 vault/
+*.sqlite
+*.sqlite3
+*.db
+
+# ── 大模型文件(GLiNER 862MB,用户按 README 自行下载) ───
 models/
-.pytest_cache/
+
+# ── 日志 ────────────────────────────────────────────────
+*.log
+logs/
+
+# ── IDE / 编辑器 ────────────────────────────────────────
+.idea/
+.vscode/
+*.swp
+*.swo
+*~
+
+# ── Claude Code 本地设置(权限/路径是个人配置,不入库) ──
+.claude/settings.local.json
+
+# ── Superpowers SDD 过程产物(构建脚手架,与项目本身无关)
+.superpowers/
+
+# ── 操作系统 ────────────────────────────────────────────
+.DS_Store
+Thumbs.db
+desktop.ini
+ehthumbs.db

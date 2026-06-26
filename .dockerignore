@@ -1,0 +1,52 @@
+# 版本控制 / 缓存
+.git
+.gitignore
+.github
+__pycache__
+*.pyc
+*.pyo
+*.pyd
+.pytest_cache
+.mypy_cache
+.ruff_cache
+.egg-info
+*.egg-info
+
+# 虚拟环境
+.venv
+venv
+env
+
+# IDE / 工具
+.idea
+.vscode
+.claude
+.superpowers
+
+# 文档(生产镜像不需要)
+docs
+*.md
+SPEC.md
+TDD_TEST_PLAN.md
+pii-masking-design.md
+planner-p1-handoff.md
+
+# 测试(生产镜像不需要)
+tests
+pytest.ini
+
+# 机密 —— 绝不打进镜像,通过 env_file / -e 注入
+.env
+.env.example
+
+# 运行时数据 —— 通过 volume 挂载,不烤进镜像
+data
+vault
+
+# Docker 自身
+Dockerfile
+.dockerignore
+docker-compose.yml
+
+# 注意:models/ 故意不排除 —— GLiNER 模型(862MB)需要烤进镜像。
+# 若想改成挂载,在此加一行 `models`,并在 compose 里挂 ./models:/app/models。

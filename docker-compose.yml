@@ -1,0 +1,38 @@
+# DingTalk Helper — 容器化运行
+# 启动:  docker compose up -d
+# 日志:  docker compose logs -f
+# 重建:  docker compose up -d --build
+# 停止:  docker compose down
+services:
+  dingtalk:
+    build: .
+    image: dingtalk-bot:latest
+    container_name: dingtalk
+    restart: unless-stopped
+    # 注:不设 init: true —— Dockerfile 已用 tini 作 ENTRYPOINT/PID 1,
+    #     再开 init: true 会让 Docker 注入自己的 init,tini 退居 PID 2 并报警告。
+    env_file:
+      - .env                       # 注入 DINGTALK_* / LLM_* / MILVUS_* 等环境变量
+    ports:
+      - "8000:8000"
+    volumes:
+      - ./data:/app/data           # SQLite checkpointer 持久化(会话状态)
+      - ./vault:/app/vault         # Obsidian 笔记(运行时同步,不烤进镜像)
+      # - ./models:/app/models     # 取消注释则用宿主机模型替代镜像内的(便于换模型)
+    extra_hosts:
+      # 让容器能用 host.docker.internal 访问宿主机服务(如本机部署的 Milvus)
+      - "host.docker.internal:host-gateway"
+    # 资源限制(按服务器实际调整;gliner+torch 首次加载吃内存)
+    # mem_limit: 4g
+    # cpus: 2.0
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:8000/health"]
+      interval: 30s
+      timeout: 5s
+      start_period: 40s
+      retries: 3
+    logging:
+      driver: json-file
+      options:
+        max-size: "50m"
+        max-file: "5"
